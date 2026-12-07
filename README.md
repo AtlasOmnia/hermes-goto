@@ -2,26 +2,22 @@
 
 An agent-first sidebar for [Hermes Agent](https://github.com/NousResearch/hermes-agent) Desktop.
 
-Instead of one long list of chats, the left side lists **your agents**. Click an agent and its
-**bot chat** sits at the top with **all of that agent's chats** below it. Everything else
-(All chats, Inbox, Connections, Hermes Market, Library, Routines, Settings) lives in one
-**Go-To** menu, so the sidebar stays usable in landscape and on small windows.
+Three columns: **your agents**, then the selected agent's **bot chat** with **all of its chats**,
+then the conversation. Everything else (All chats, other sidebar tabs such as Bots, Inbox,
+Connections, Hermes Market, Library, Routines, Plugins, Settings) lives in one **Go-To** menu,
+so the sidebar stays usable in landscape and on small windows.
 
-![Hermes Go-To: the agent list beside a chat](docs/images/overview-light.png)
+![Hermes Go-To: agents, the selected agent's chats, and the conversation](docs/images/overview-light.png)
 
 <sub>Screenshots show made-up sample agents. They are the real plugin rendered by `npm run demo`.</sub>
 
-| One agent | Filter and view | Go-To menu |
+| Two-column mode | Filter and view | Go-To menu |
 | --- | --- | --- |
 | <img src="docs/images/agent-view.png" alt="An agent's bot card with New chat and Settings, and its chats grouped by day" width="250"> | <img src="docs/images/filter.png" alt="Filter popover: show, sort, row density and options" width="250"> | <img src="docs/images/goto-menu.png" alt="Go-To menu listing All chats, Inbox, Connections, Hermes Market, Library, Routines and Settings" width="250"> |
 
 | Scheduled reports | Reorder mode |
 | --- | --- |
 | <img src="docs/images/bell.png" alt="Bell popover listing scheduled reports with unread dots" width="250"> | <img src="docs/images/reorder.png" alt="Reorder mode with drag handles and up and down arrows" width="250"> |
-
-**Chats in their own column** when the sidebar is dragged wider:
-
-![Agent list and the selected agent's chats side by side](docs/images/two-columns.png)
 
 **Dark theme, detailed rows:**
 
@@ -31,16 +27,21 @@ Instead of one long list of chats, the left side lists **your agents**. Click an
 
 - **Agent list**: every agent on the connection, with avatars, a "new activity" dot,
   a working spinner, and a "needs you" marker.
-- **Agent view**: bot card (one click back to the agent's main chat), New chat, Settings,
-  and the agent's chats grouped Today / Yesterday / This week / Earlier. Searchable.
-- **Pinned chats** open in place without leaving the agent list. Pin from any chat row.
+- **Chats column**: the selected agent's bot card (one click back to its main chat), New chat,
+  Settings, and its chats grouped Today / Yesterday / This week / Earlier. Searchable.
+  Turn off *Chats in their own column* to get a two-column layout where clicking an agent
+  slides to its chats instead.
+- **Pinned chats** are Hermes's own pins (the same ones the classic Chats list shows), from every
+  agent. They open in place without leaving the agent list. Pin or unpin from any chat row.
 - **Pinned agents**: right-click an agent (or drag it) to pin it.
 - **Reorder** agents, pinned chats and whole sections: drag, the arrow buttons in
   *Reorder* mode, or Alt+Up / Alt+Down on a focused agent.
 - **Filter and view** (funnel button): show All / New / Working / Needs you; sort by
   My order / Recent / A-Z; Compact, Comfortable or Detailed rows.
-- **Chats in their own column**: when the sidebar is dragged wider than about 520 px,
-  the agent list and the selected agent's chats sit side by side.
+- **Go-To holds the sidebar tabs**: the Sessions / Bots / Launch tab strip is tucked away while
+  the agent list is showing, and every other sidebar tab is listed in Go-To. Opening one brings
+  the strip back, so the Agents tab is one click away. Turn off *Open sidebar tabs from Go-To*
+  to keep the strip.
 - **Bell**: unread count from the scheduled-reports Inbox, with a quick list and
   *Mark all read*.
 - **Mark all read** (double check) clears the new-activity dots.
@@ -66,9 +67,13 @@ hermes://plugin/install?repo=AtlasOmnia/hermes-goto&enable=1
 <HERMES_HOME>/desktop-plugins/hermes-goto/plugin.js
 ```
 
-(`~/.hermes` on macOS and Linux, `%USERPROFILE%\.hermes` on Windows), then turn on
-**Hermes Go-To** in **Capabilities > Plugins**. The first time it is enabled, the Agents tab is
-brought to the front of the sidebar. The classic Chats list stays one tab (or one Go-To item) away.
+(`~/.hermes` on macOS and Linux, `%USERPROFILE%\.hermes` on Windows). It is on as soon as it is
+installed (you can switch it off in **Capabilities > Plugins**). The first time it loads, the
+Agents tab is brought to the front of the sidebar. The classic Chats list is one Go-To item away.
+
+**Web view** (a browser pointed at a Hermes host): install the plugin on the host. Each browser
+keeps its own view settings (agent order, pinned agents, filters), and signing in to the web view
+again can reset them. Pinned chats come from Hermes, so they are never lost.
 
 To remove it, turn it off in Capabilities > Plugins, or delete the folder.
 
@@ -90,7 +95,7 @@ npm run demo      # serves demo/ at http://127.0.0.1:4317/demo/ with sample data
 ```
 
 `demo/` renders the built plugin outside Hermes with a stand-in SDK and sample agents
-(`?theme=dark`, `?width=620`, `?density=detailed`). It is only for screenshots and is not part of the plugin.
+(`?theme=dark`, `?density=detailed`, `?columns=2`). It is only for screenshots and is not part of the plugin.
 
 `src/core.mjs` is pure state logic with no imports. `src/app.mjs` holds the views and data adapter.
 The build inlines core into one file, because the Desktop loader allows only the SDK and React as imports.

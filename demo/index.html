@@ -50,6 +50,7 @@
   body { display: flex; background: var(--bg-main); color: var(--ui-text-primary);
     font-family: -apple-system, "SF Pro Text", "Segoe UI", system-ui, sans-serif; }
   #side { flex: none; height: 100%; background: var(--bg-sidebar); border-right: 1px solid var(--line); }
+  #chats { flex: none; width: 300px; height: 100%; background: var(--bg-sidebar); border-right: 1px solid var(--line); }
   #main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   #main header { padding: 14px 22px; border-bottom: 1px solid var(--line); font-weight: 600; font-size: 13px; }
   #main header span { color: var(--ui-text-tertiary); font-weight: 400; margin-left: 8px; }
@@ -61,6 +62,7 @@
 </head>
 <body>
 <div id="side"></div>
+<div id="chats" hidden></div>
 <div id="main"><header id="title">Hermes<span>Bot chat</span></header>
   <div class="msgs" id="msgs"></div>
   <div class="composer">Message the agent…</div>
@@ -74,10 +76,17 @@ const q = new URLSearchParams(location.search)
 if (q.get('theme') === 'dark') document.documentElement.classList.add('dark')
 document.getElementById('side').style.width = (q.get('width') || '320') + 'px'
 
-const store = new Map([['prefs.v1', { ...seedPrefs(), ...(q.get('density') ? { density: q.get('density') } : {}) }], ['fronted.v1', true]])
+const store = new Map([['prefs.v1', { ...seedPrefs(), ...(q.get('density') ? { density: q.get('density') } : {}), ...(q.get('columns') === '2' ? { twoColumn: false } : {}) }], ['fronted.v1', true]])
 const ctx = {
   storage: { get: (k, d) => (store.has(k) ? store.get(k) : d), set: (k, v) => store.set(k, v) },
-  register(c) { if (c.area === 'panes') createRoot(document.getElementById('side')).render(c.render()); return () => {} },
+  register(c) {
+    if (c.area !== 'panes') return () => {}
+    const host = document.getElementById(c.id === 'chats' ? 'chats' : 'side')
+    host.hidden = false
+    const root = createRoot(host)
+    root.render(c.render())
+    return () => { root.unmount(); host.hidden = true }
+  },
   onDispose() {}
 }
 plugin.register(ctx)

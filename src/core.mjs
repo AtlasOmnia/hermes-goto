@@ -38,6 +38,7 @@ export function defaultPrefs(now = 0) {
     sort: 'manual',
     pinnedChatsOpen: true,
     tuckNav: true,
+    tuckTabs: true,
     seen: {}
   }
 }
@@ -82,6 +83,7 @@ export function normalizePrefs(raw, now = 0) {
     sort: pick(raw.sort, SORTS, base.sort),
     pinnedChatsOpen: raw.pinnedChatsOpen !== false,
     tuckNav: raw.tuckNav !== false,
+    tuckTabs: raw.tuckTabs !== false,
     seen
   }
 }
@@ -380,4 +382,35 @@ export function mergeInbox(perAgent) {
   }
   items.sort((a, b) => b.at - a.at)
   return { items, unread: items.filter(i => i.unread).length }
+}
+
+/** Saved-session rows → the ones Hermes itself has pinned (not archived or hidden). */
+export function pinnedRows(sessions) {
+  const out = []
+  const seen = new Set()
+  for (const s of Array.isArray(sessions) ? sessions : []) {
+    const id = str(s?.id)
+    if (!id || seen.has(id) || !s?.pinned || s?.archived || s?.hidden) continue
+    seen.add(id)
+    out.push({ sessionId: id, title: sessionTitle(s), at: finite(s.last_active) ?? finite(s.started_at) ?? 0 })
+  }
+  return out
+}
+
+/** The pinned-chats list: Hermes's pins (when loaded) in the user's saved order, new pins after by
+ *  recency. Before Hermes's pins load, the plugin's own saved list stands in. */
+export function mergePins(hostPins, saved) {
+  const order = Array.isArray(saved) ? saved : []
+  if (!Array.isArray(hostPins)) return order
+  const byId = new Map(hostPins.map(p => [p.sessionId, p]))
+  const out = []
+  for (const c of order) {
+    const p = byId.get(c.sessionId)
+    if (!p) continue
+    out.push({ sessionId: p.sessionId, agentKey: p.agentKey, title: p.title || c.title })
+    byId.delete(c.sessionId)
+  }
+  const rest = [...byId.values()].sort((x, y) => (y.at ?? 0) - (x.at ?? 0))
+  for (const p of rest) out.push({ sessionId: p.sessionId, agentKey: p.agentKey, title: p.title })
+  return out
 }

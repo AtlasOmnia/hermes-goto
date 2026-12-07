@@ -46,6 +46,8 @@ function createModel(ctx) {
     edit: false,
     menu: null,
     focused: host?.state?.focusedStoredSessionId?.get?.() ?? null,
+    chatsPane: 0,
+    hostPins: null,
     windowProfile: host?.state?.profile?.get?.() ?? ''
   }
   if (firstRun) persist(state.prefs)
@@ -123,7 +125,15 @@ function createModel(ctx) {
       if (disposed || seq !== rosterSeq) return
       const agents = C.buildAgents(reply, routes, route.connectionId)
       set({ agents, roster: { status: 'ready', error: null } })
+      if (!state.selected && agents.length) {
+        // Start with this window's own agent selected, so the chats column is never empty.
+        const own = host?.state?.profile?.get?.() || 'default'
+        const pick = agents.find(a => a.profile === own) || agents[0]
+        set({ selected: pick.key })
+        void loadSessions(pick.key)
+      }
       void loadAvatars(agents, seq)
+      void refreshPins()
       void refreshLive()
     } catch (error) {
       if (disposed || seq !== rosterSeq) return
@@ -164,6 +174,31 @@ function createModel(ctx) {
       setPrefs(C.refreshPinnedTitles(state.prefs, key, reply?.sessions))
     } catch (error) {
       set(s => ({ sessions: { ...s.sessions, [key]: { ...(s.sessions[key] || { rows: [] }), status: 'error', error: error?.message || 'Could not load chats' } } }))
+    }
+  }
+
+  // Pinned chats come from Hermes itself (the same pins the classic Chats list shows), read from
+  // each agent's saved history without starting its backend.
+  let pinsBusy = false
+  async function refreshPins() {
+    if (pinsBusy || disposed || !state.agents.length || typeof host.listPersistedSessions !== 'function') return
+    pinsBusy = true
+    try {
+      const found = []
+      const queue = [...state.agents]
+      const worker = async () => {
+        while (!disposed && queue.length) {
+          const agent = queue.shift()
+          try {
+            const reply = await host.listPersistedSessions(agent.route, { profile: agent.profile, limit: 200 })
+            for (const row of C.pinnedRows(reply?.sessions)) found.push({ ...row, agentKey: agent.key })
+          } catch {}
+        }
+      }
+      await Promise.all([worker(), worker(), worker(), worker()])
+      if (!disposed) set({ hostPins: found })
+    } finally {
+      pinsBusy = false
     }
   }
 
@@ -235,6 +270,7 @@ function createModel(ctx) {
     getSnapshot: () => state,
     refreshRoster,
     setQuery: query => set({ query }),
+    setChatsPane: w => w !== state.chatsPane && set({ chatsPane: w }),
     setChatQuery: chatQuery => set({ chatQuery }),
     setMenu: menu => set(s => ({ menu: s.menu === menu ? null : menu })),
     closeMenu: () => state.menu && set({ menu: null }),
@@ -281,25 +317,37 @@ function createModel(ctx) {
     },
     reloadChats: key => loadSessions(key),
     togglePinChat(key, row) {
-      const pinned = state.prefs.pinnedChats.some(c => c.sessionId === row.id)
+      const pinned = actions.isPinned(row.id)
+      if (state.hostPins) {
+        set(s => ({ hostPins: pinned ? s.hostPins.filter(p => p.sessionId !== row.id) : [...s.hostPins, { sessionId: row.id, agentKey: key, title: row.title, at: nowSec() }] }))
+      }
+      if (pinned !== state.prefs.pinnedChats.some(c => c.sessionId === row.id)) {
+        try {
+          host.sessions?.pin?.(row.id, !pinned)
+        } catch {}
+        return
+      }
       setPrefs(C.togglePinChat(state.prefs, { sessionId: row.id, agentKey: key, title: row.title }))
       try {
         host.sessions?.pin?.(row.id, !pinned)
       } catch {}
     },
     unpinChat(chat) {
-      setPrefs(C.togglePinChat(state.prefs, { sessionId: chat.sessionId }))
+      if (state.hostPins) set(s => ({ hostPins: s.hostPins.filter(p => p.sessionId !== chat.sessionId) }))
+      if (state.prefs.pinnedChats.some(c => c.sessionId === chat.sessionId)) setPrefs(C.togglePinChat(state.prefs, { sessionId: chat.sessionId }))
       try {
         host.sessions?.pin?.(chat.sessionId, false)
       } catch {}
     },
+    isPinned: id => (state.hostPins ? state.hostPins.some(p => p.sessionId === id) : state.prefs.pinnedChats.some(c => c.sessionId === id)),
+    pinnedChats: () => C.mergePins(state.hostPins, state.prefs.pinnedChats),
     togglePinAgent: key => setPrefs(C.togglePinAgent(state.prefs, state.agents, key)),
     stepAgent: (key, d) => setPrefs(C.stepAgent(state.prefs, state.agents, key, d)),
     placeAgent: (key, section, before) => setPrefs(C.placeAgent(state.prefs, state.agents, key, section, before)),
     stepSection: (id, d) => setPrefs(C.stepSection(state.prefs, id, d)),
     placeSection: (id, before) => setPrefs(C.placeSection(state.prefs, id, before)),
-    stepPinnedChat: (id, d) => setPrefs(C.stepPinnedChat(state.prefs, id, d)),
-    placePinnedChat: (id, before) => setPrefs(C.placePinnedChat(state.prefs, id, before)),
+    stepPinnedChat: (id, d) => setPrefs(C.stepPinnedChat({ ...state.prefs, pinnedChats: actions.pinnedChats() }, id, d)),
+    placePinnedChat: (id, before) => setPrefs(C.placePinnedChat({ ...state.prefs, pinnedChats: actions.pinnedChats() }, id, before)),
     setPref(name, value) {
       const next = C.normalizePrefs({ ...state.prefs, [name]: value }, state.prefs.installedAt)
       if (name === 'sort' && value !== 'manual') set({ edit: false })
@@ -317,6 +365,12 @@ function createModel(ctx) {
       try {
         if (path === '/' || path === 'chats') host.revealPane?.('sessions')
         if (path !== 'chats') host.navigate(path)
+      } catch {}
+    },
+    openTab(id) {
+      set({ menu: null })
+      try {
+        host.revealPane?.(id)
       } catch {}
     },
     showAgents() {
@@ -379,6 +433,7 @@ function createModel(ctx) {
     every(() => void refreshRoster(), 120000)
     every(() => void refreshLive(), 20000)
     every(() => void refreshInbox(), 180000)
+    every(() => void refreshPins(), 120000)
     every(() => state.selected && void loadSessions(state.selected), 30000)
     listen(host?.state?.focusedStoredSessionId, id => set({ focused: id ?? null }))
     listen(host?.state?.profile, p => {
@@ -506,9 +561,26 @@ const GOTO_ITEMS = [
   { label: 'Hermes Market', path: '/capabilities' },
   { label: 'Library', path: '/artifacts' },
   { label: 'Routines', path: '/cron' },
+  { label: 'Plugins', path: '/capabilities?tab=plugins' },
   { sep: true },
   { label: 'Settings', path: '/settings' }
 ]
+
+/** The other tabs that share the sidebar with this list (Bots, Launch and other plugin panes), read
+ *  from the tab strip so they can be opened from Go-To while the strip itself stays tucked away. */
+function sidebarTabs() {
+  try {
+    const own = document.querySelector(`[data-pane-tab-id="${PANE_ID}"]`)
+    const strip = own?.closest('[role=tablist]')
+    if (!strip) return []
+    return [...strip.querySelectorAll('[data-pane-tab-id]')]
+      .map(t => ({ id: t.getAttribute('data-pane-tab-id'), label: (t.textContent || '').trim() }))
+      .filter(t => t.id && t.label && t.id !== PANE_ID && t.id !== 'sessions')
+      .map(t => ({ ...t, label: t.label.charAt(0).toUpperCase() + t.label.slice(1).toLowerCase() }))
+  } catch {
+    return []
+  }
+}
 
 function Header({ m, s }) {
   const gotoRef = useOutside(s.menu === 'goto', m.closeMenu)
@@ -519,10 +591,10 @@ function Header({ m, s }) {
       els('button', { key: 'b', type: 'button', className: 'hgt-goto', 'aria-haspopup': 'menu', 'aria-expanded': s.menu === 'goto', onClick: () => m.setMenu('goto') }, [jsx(Icon, { key: 'i', name: 'menu' }), el('span', { key: 't' }, 'Hermes Go-To'), jsx(Icon, { key: 'c', name: 'chevron', size: 12 })]),
       s.menu === 'goto' &&
         el('div', { key: 'm', className: 'hgt-pop hgt-pop-left', role: 'menu' },
-          GOTO_ITEMS.map((it, i) =>
+          [...GOTO_ITEMS.slice(0, 2), ...sidebarTabs().map(t => ({ label: t.label, pane: t.id })), ...GOTO_ITEMS.slice(2)].map((it, i) =>
             it.sep
               ? el('div', { key: i, className: 'hgt-sep', role: 'separator' })
-              : els('button', { key: i, type: 'button', role: 'menuitem', className: 'hgt-menuitem', onClick: () => (it.action === 'agents' ? m.showAgents() : m.go(it.path)) }, [
+              : els('button', { key: i, type: 'button', role: 'menuitem', className: 'hgt-menuitem', onClick: () => (it.action === 'agents' ? m.showAgents() : it.pane ? m.openTab(it.pane) : m.go(it.path)) }, [
                   el('span', { key: 'l' }, it.label),
                   it.badge === 'inbox' && unread > 0 ? el('span', { key: 'b', className: 'hgt-count' }, String(unread)) : null
                 ])
@@ -584,6 +656,7 @@ function SearchRow({ m, s }) {
         jsx(Seg, { key: 's3', name: 'density', value: p.density, onPick: v => m.setPref('density', v) }),
         el('div', { key: 'x', className: 'hgt-sep' }),
         els('button', { key: 't1', type: 'button', role: 'switch', 'aria-checked': p.twoColumn, className: 'hgt-row', onClick: () => m.setPref('twoColumn', !p.twoColumn) }, [el('span', { key: 'l' }, 'Chats in their own column'), el('span', { key: 'w', className: cx('hgt-switch', p.twoColumn && 'is-on') })]),
+        els('button', { key: 't3', type: 'button', role: 'switch', 'aria-checked': p.tuckTabs, className: 'hgt-row', onClick: () => m.setPref('tuckTabs', !p.tuckTabs) }, [el('span', { key: 'l' }, 'Open sidebar tabs from Go-To'), el('span', { key: 'w', className: cx('hgt-switch', p.tuckTabs && 'is-on') })]),
         els('button', { key: 't2', type: 'button', role: 'switch', 'aria-checked': p.tuckNav, className: 'hgt-row', onClick: () => m.setPref('tuckNav', !p.tuckNav) }, [el('span', { key: 'l' }, 'Move Library, Routines, Connections into Go-To'), el('span', { key: 'w', className: cx('hgt-switch', p.tuckNav && 'is-on') })]),
         el('button', { key: 'e', type: 'button', className: 'hgt-row', onClick: () => m.setEdit(true) }, 'Reorder agents and sections…'),
         el('div', { key: 'y', className: 'hgt-sep' }),
@@ -726,7 +799,7 @@ function AgentList({ m, s }) {
   const opts = { query: s.query, show: p.show, sort: p.sort, status: s.live, prefs: p }
   const lists = { pinnedAgents: C.viewAgents(pinned, opts), allAgents: C.viewAgents(rest, opts) }
   const q = s.query.trim().toLowerCase()
-  const pinnedChats = p.pinnedChats.filter(c => s.agents.some(a => a.key === c.agentKey) && (!q || c.title.toLowerCase().includes(q)))
+  const pinnedChats = m.pinnedChats().filter(c => s.agents.some(a => a.key === c.agentKey) && (!q || c.title.toLowerCase().includes(q)))
   const counts = { pinnedChats: pinnedChats.length, pinnedAgents: lists.pinnedAgents.length, allAgents: lists.allAgents.length }
   if (s.roster.status === 'loading' && !s.agents.length) return el('div', { className: 'hgt-muted hgt-pad' }, 'Loading agents…')
   if (s.roster.status === 'error' && !s.agents.length)
@@ -776,7 +849,7 @@ function AgentList({ m, s }) {
 // ── one agent: bot card + chats ──────────────────────────────────────────────
 
 function ChatRow({ m, s, agent, row }) {
-  const pinned = s.prefs.pinnedChats.some(c => c.sessionId === row.id)
+  const pinned = m.isPinned(row.id)
   const on = s.focused === row.id
   const live = s.sessionLive[agent.key]?.[row.id]
   const Dot = SDK.SessionStatusDot
@@ -798,7 +871,7 @@ function AgentColumn({ m, s, column }) {
   const data = s.sessions[agent.key] || { status: 'loading', rows: [] }
   const q = s.chatQuery.trim().toLowerCase()
   const rows = data.rows.filter(r => !q || r.title.toLowerCase().includes(q))
-  const pinnedIds = new Set(s.prefs.pinnedChats.map(c => c.sessionId))
+  const pinnedIds = new Set(m.pinnedChats().map(c => c.sessionId))
   const pinnedRows = rows.filter(r => pinnedIds.has(r.id))
   const groups = C.groupChats(rows.filter(r => !pinnedIds.has(r.id)), nowSec(), tz())
   const onBot = agent.canonicalId && s.focused === agent.canonicalId
@@ -832,16 +905,34 @@ function AgentColumn({ m, s, column }) {
   ])
 }
 
+// ── the separate Chats pane (third column) ───────────────────────────────────
+
+function ChatsPane({ m }) {
+  const s0 = useSyncExternalStore(m.subscribe, m.getSnapshot, m.getSnapshot)
+  const [ref, width] = useWidth()
+  useEffect(() => {
+    m.setChatsPane(width)
+  }, [width])
+  useEffect(() => () => m.setChatsPane(0), [])
+  const s = { ...s0, wide: true }
+  return els('div', { ref, className: cx('hgt-root hgt-chatspane', `hgt-d-${s.prefs.density}`) }, [
+    el('style', { key: 'css' }, CSS),
+    jsx(AgentColumn, { key: 'c', m, s, column: true })
+  ])
+}
+
 // ── root ─────────────────────────────────────────────────────────────────────
 
 function Root({ m }) {
   const s0 = useSyncExternalStore(m.subscribe, m.getSnapshot, m.getSnapshot)
   const [ref, width] = useWidth()
-  const wide = s0.prefs.twoColumn && width >= TWO_COLUMN_MIN
+  // Chats show in the separate Chats pane when it is open; otherwise beside the list when wide enough.
+  const external = s0.chatsPane > 0
+  const wide = external || (s0.prefs.twoColumn && width >= TWO_COLUMN_MIN)
   const s = { ...s0, wide }
   const densityClass = `hgt-d-${s.prefs.density}`
   let body
-  if (wide && s.selected) {
+  if (wide && s.selected && !external) {
     body = els('div', { className: 'hgt-cols' }, [
       el('div', { key: 'l', className: 'hgt-col hgt-col-list' }, jsx(AgentList, { m, s })),
       el('div', { key: 'r', className: 'hgt-col hgt-col-agent' }, jsx(AgentColumn, { m, s, column: true }))
@@ -853,11 +944,17 @@ function Root({ m }) {
   }
   return els('div', { ref, className: cx('hgt-root', densityClass, s.edit && 'is-editing'), 'data-hgt-width': width }, [
     el('style', { key: 'css' }, CSS),
+    s.prefs.tuckTabs ? el('style', { key: 'tuck' }, TUCK_CSS) : null,
     jsx(Header, { key: 'h', m, s }),
     !wide && s.view === 'agent' && s.selected ? null : jsx(SearchRow, { key: 's', m, s }),
     el(Fragment, { key: 'b' }, body)
   ])
 }
+
+// Hide the sidebar's tab strip only while this list is the active tab; Go-To opens the others.
+// Picking another tab from Go-To brings the strip back, so its Agents tab is one click away.
+const TUCK_CSS = `[data-slot=context-menu-trigger]:has(> [role=tablist] > [data-pane-tab-id="${PANE_ID}"][data-active=true]){display:none!important}
+[data-slot=context-menu-trigger]:has(> [role=tablist] > [data-pane-tab-id="${PLUGIN_ID}:chats"]:only-child){display:none!important}`
 
 const CSS = `
 .hgt-root{display:flex;flex-direction:column;height:100%;min-height:0;font-size:13px;color:var(--ui-text-primary);position:relative}
@@ -910,7 +1007,8 @@ const CSS = `
 .hgt-col{display:flex;flex-direction:column;min-height:0;min-width:0}
 .hgt-col-list{flex:0 0 44%;border-right:1px solid var(--ui-stroke-tertiary,var(--ui-stroke-secondary))}
 .hgt-col-agent{flex:1}
-.hgt-col-agent .hgt-scroll{padding-top:8px}
+.hgt-col-agent .hgt-scroll,.hgt-chatspane .hgt-scroll{padding-top:8px}
+.hgt-chatspane .hgt-scroll{padding-top:10px}
 .hgt-slide{flex:1;min-height:0;display:flex;flex-direction:column;animation:hgt-in .16s ease-out}
 @keyframes hgt-in{from{transform:translateX(14px);opacity:.4}to{transform:none;opacity:1}}
 @media (prefers-reduced-motion:reduce){.hgt-slide{animation:none}}
@@ -983,7 +1081,7 @@ export default {
   name: 'Hermes Go-To',
   description: 'An agent-first sidebar: your agents, each agent’s bot chat and chats, pinned chats, and a Go-To menu.',
   version: '0.1.0',
-  defaultEnabled: false,
+  defaultEnabled: true,
   register(ctx) {
     const model = createModel(ctx)
     ctx.onDispose?.(() => model.dispose())
@@ -993,6 +1091,30 @@ export default {
       title: 'Agents',
       data: { placement: 'left', width: '320px', collapsible: true, tabTitle: () => 'Agents', tabTitleText: () => 'Agents', dock: { pane: 'sessions', pos: 'center', enforce: true } },
       render: () => jsx(Root, { m: model })
+    })
+    // Third column: the selected agent's bot card and chats, docked right of the agent list.
+    let chatsDispose = null
+    const syncChatsPane = () => {
+      const want = model.getSnapshot().prefs.twoColumn
+      if (want && !chatsDispose) {
+        chatsDispose = ctx.register({
+          id: 'chats',
+          area: 'panes',
+          title: 'Chats',
+          data: { placement: 'left', width: '300px', collapsible: true, tabTitle: () => 'Chats', tabTitleText: () => 'Chats', dock: { pane: PANE_ID, pos: 'right' } },
+          render: () => jsx(ChatsPane, { m: model })
+        })
+      } else if (!want && chatsDispose) {
+        chatsDispose()
+        chatsDispose = null
+        model.setChatsPane(0)
+      }
+    }
+    syncChatsPane()
+    const offChats = model.subscribe(syncChatsPane)
+    ctx.onDispose?.(() => {
+      offChats()
+      chatsDispose?.()
     })
     const palette = SDK.PALETTE_AREA
     if (palette) {

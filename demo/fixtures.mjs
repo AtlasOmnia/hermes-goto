@@ -42,10 +42,12 @@ const titles = {
   designer: [['App icon variations', 200, 16]]
 }
 
+const PINNED = new Set(['writer-0', 'coder-1', 'research-2'])
+
 export const SESSIONS = Object.fromEntries(
   Object.entries(titles).map(([p, rows]) => [p, [
     { id: `${p}-bot`, title: 'Bot Chat', source: 'desktop', message_count: 120, last_active: ago(0.01) },
-    ...rows.map(([title, h, n], i) => ({ id: `${p}-${i}`, title, source: 'desktop', message_count: n, started_at: ago(h + 1), last_active: ago(h) }))
+    ...rows.map(([title, h, n], i) => ({ id: `${p}-${i}`, title, source: 'desktop', message_count: n, started_at: ago(h + 1), last_active: ago(h), pinned: PINNED.has(`${p}-${i}`) ? 1 : 0 }))
   ]])
 )
 

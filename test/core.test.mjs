@@ -211,3 +211,25 @@ test('chatRows drops hidden, archived, child and background runs', () => {
   assert.equal(rows[0].title, 'hello there')
   assert.equal(rows[0].startedAt, 50)
 })
+
+test('pinnedRows keeps only live pins', () => {
+  const rows = C.pinnedRows([
+    { id: 'a', title: 'A', pinned: 1, last_active: 5 },
+    { id: 'b', title: 'B', pinned: 0 },
+    { id: 'c', title: 'C', pinned: 1, archived: 1 },
+    { id: 'a', title: 'dup', pinned: 1 }
+  ])
+  assert.deepEqual(rows, [{ sessionId: 'a', title: 'A', at: 5 }])
+})
+
+test('mergePins follows saved order, appends new pins by recency, drops unpinned', () => {
+  const host = [
+    { sessionId: 'x', agentKey: 'k1', title: 'X', at: 1 },
+    { sessionId: 'y', agentKey: 'k2', title: 'Y', at: 9 },
+    { sessionId: 'z', agentKey: 'k1', title: 'Z', at: 5 }
+  ]
+  const saved = [{ sessionId: 'z', agentKey: 'k1', title: 'old' }, { sessionId: 'gone', agentKey: 'k1', title: 'G' }]
+  assert.deepEqual(C.mergePins(host, saved).map(p => p.sessionId), ['z', 'y', 'x'])
+  assert.equal(C.mergePins(host, saved)[0].title, 'Z')
+  assert.deepEqual(C.mergePins(null, saved).map(p => p.sessionId), ['z', 'gone'])
+})
