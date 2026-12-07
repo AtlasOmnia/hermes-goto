@@ -11,17 +11,21 @@ Instead of one long list of chats, the left side lists **your agents**. Click an
 
 <sub>Screenshots show made-up sample agents. They are the real plugin rendered by `npm run demo`.</sub>
 
-| One agent: bot card and its chats | Chats in their own column |
-| --- | --- |
-| <img src="docs/images/agent-view.png" alt="An agent's bot card with New chat and Settings, and its chats grouped by day" width="320"> | <img src="docs/images/two-columns.png" alt="Agent list and the selected agent's chats side by side" width="520"> |
-
-| Filter and view | Go-To menu | Scheduled reports |
+| One agent | Filter and view | Go-To menu |
 | --- | --- | --- |
-| <img src="docs/images/filter.png" alt="Filter popover: show, sort, row density and options" width="260"> | <img src="docs/images/goto-menu.png" alt="Go-To menu listing All chats, Inbox, Connections, Hermes Market, Library, Routines and Settings" width="260"> | <img src="docs/images/bell.png" alt="Bell popover listing scheduled reports with unread dots" width="260"> |
+| <img src="docs/images/agent-view.png" alt="An agent's bot card with New chat and Settings, and its chats grouped by day" width="250"> | <img src="docs/images/filter.png" alt="Filter popover: show, sort, row density and options" width="250"> | <img src="docs/images/goto-menu.png" alt="Go-To menu listing All chats, Inbox, Connections, Hermes Market, Library, Routines and Settings" width="250"> |
 
-| Reorder mode | Dark theme, detailed rows |
+| Scheduled reports | Reorder mode |
 | --- | --- |
-| <img src="docs/images/reorder.png" alt="Reorder mode with drag handles and up and down arrows" width="300"> | <img src="docs/images/overview-dark.png" alt="Agent list in a dark theme with detailed rows" width="520"> |
+| <img src="docs/images/bell.png" alt="Bell popover listing scheduled reports with unread dots" width="250"> | <img src="docs/images/reorder.png" alt="Reorder mode with drag handles and up and down arrows" width="250"> |
+
+**Chats in their own column** when the sidebar is dragged wider:
+
+![Agent list and the selected agent's chats side by side](docs/images/two-columns.png)
+
+**Dark theme, detailed rows:**
+
+![Agent list in a dark theme with detailed rows](docs/images/overview-dark.png)
 
 ## Features
 
