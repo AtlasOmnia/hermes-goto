@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hermes Go-To demo</title>
+<!-- Renders the real desktop/plugin.js with sample data for README screenshots. -->
+<script type="importmap">
+{ "imports": {
+  "react": "https://esm.sh/react@19.1.0",
+  "react/jsx-runtime": "https://esm.sh/react@19.1.0/jsx-runtime",
+  "react-dom/client": "https://esm.sh/react-dom@19.1.0/client?deps=react@19.1.0",
+  "@hermes/plugin-sdk": "./sdk-stub.mjs"
+} }
+</script>
+<style>
+  /* Light values are the classic shell's computed variables; dark is a matching dark set. */
+  :root {
+    --ui-text-primary: color-mix(in srgb, #1f2328 94%, transparent);
+    --ui-text-secondary: color-mix(in srgb, #1f2328 74%, transparent);
+    --ui-text-tertiary: color-mix(in srgb, #1f2328 54%, transparent);
+    --ui-accent: #196d31;
+    --ui-stroke-secondary: color-mix(in srgb, #196d31 16%, color-mix(in srgb, #1f2328 7%, transparent));
+    --ui-stroke-tertiary: color-mix(in srgb, #196d31 10%, color-mix(in srgb, #1f2328 5%, transparent));
+    --ui-control-hover-background: color-mix(in srgb, #196d31 6%, color-mix(in srgb, #1f2328 4%, transparent));
+    --ui-row-hover-background: color-mix(in srgb, #196d31 4%, color-mix(in srgb, #1f2328 3%, transparent));
+    --ui-row-active-background: color-mix(in srgb, #196d31 8%, color-mix(in srgb, #1f2328 5%, transparent));
+    --ui-red: #cf2d56;
+    --ui-bg-elevated: #fdfdfd;
+    --ui-status-warning: #b45309;
+    --bg-sidebar: #fefefe; --bg-main: #ffffff; --bubble: #f3f4f2; --line: #e7e9e6;
+    color-scheme: light;
+  }
+  :root.dark {
+    --ui-text-primary: color-mix(in srgb, #e6edf3 94%, transparent);
+    --ui-text-secondary: color-mix(in srgb, #e6edf3 74%, transparent);
+    --ui-text-tertiary: color-mix(in srgb, #e6edf3 54%, transparent);
+    --ui-accent: #2ea043;
+    --ui-stroke-secondary: color-mix(in srgb, #2ea043 18%, color-mix(in srgb, #e6edf3 12%, transparent));
+    --ui-stroke-tertiary: color-mix(in srgb, #2ea043 10%, color-mix(in srgb, #e6edf3 8%, transparent));
+    --ui-control-hover-background: color-mix(in srgb, #2ea043 8%, color-mix(in srgb, #e6edf3 6%, transparent));
+    --ui-row-hover-background: color-mix(in srgb, #2ea043 6%, color-mix(in srgb, #e6edf3 4%, transparent));
+    --ui-row-active-background: color-mix(in srgb, #2ea043 14%, color-mix(in srgb, #e6edf3 7%, transparent));
+    --ui-red: #f85149;
+    --ui-bg-elevated: #1c2128;
+    --ui-status-warning: #d29922;
+    --bg-sidebar: #12161c; --bg-main: #0d1117; --bubble: #1c2128; --line: #262c34;
+    color-scheme: dark;
+  }
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; background: var(--bg-main); color: var(--ui-text-primary);
+    font-family: -apple-system, "SF Pro Text", "Segoe UI", system-ui, sans-serif; }
+  #side { flex: none; height: 100%; background: var(--bg-sidebar); border-right: 1px solid var(--line); }
+  #main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  #main header { padding: 14px 22px; border-bottom: 1px solid var(--line); font-weight: 600; font-size: 13px; }
+  #main header span { color: var(--ui-text-tertiary); font-weight: 400; margin-left: 8px; }
+  .msgs { flex: 1; padding: 22px; display: flex; flex-direction: column; gap: 12px; font-size: 13.5px; line-height: 1.5; }
+  .b { max-width: 520px; padding: 10px 14px; border-radius: 14px; background: var(--bubble); }
+  .u { align-self: flex-end; background: var(--ui-accent); color: #fff; }
+  .composer { margin: 0 22px 22px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 14px; color: var(--ui-text-tertiary); font-size: 13.5px; }
+</style>
+</head>
+<body>
+<div id="side"></div>
+<div id="main"><header id="title">Hermes<span>Bot chat</span></header>
+  <div class="msgs" id="msgs"></div>
+  <div class="composer">Message the agent…</div>
+</div>
+<script type="module">
+import { createRoot } from 'react-dom/client'
+import plugin from '../desktop/plugin.js'
+import { SESSIONS, AGENTS, seedPrefs } from './fixtures.mjs'
+
+const q = new URLSearchParams(location.search)
+if (q.get('theme') === 'dark') document.documentElement.classList.add('dark')
+document.getElementById('side').style.width = (q.get('width') || '320') + 'px'
+
+const store = new Map([['prefs.v1', { ...seedPrefs(), ...(q.get('density') ? { density: q.get('density') } : {}) }], ['fronted.v1', true]])
+const ctx = {
+  storage: { get: (k, d) => (store.has(k) ? store.get(k) : d), set: (k, v) => store.set(k, v) },
+  register(c) { if (c.area === 'panes') createRoot(document.getElementById('side')).render(c.render()); return () => {} },
+  onDispose() {}
+}
+plugin.register(ctx)
+
+const sample = [
+  ['u', 'What needs my attention today?'],
+  ['a', 'Two things: the inbox agent is waiting on a reply to your landlord, and the weekly money report came in this morning.'],
+  ['u', 'Open the money report after lunch.'],
+  ['a', 'Will do. I pinned it so it is one click away.']
+]
+function show(id) {
+  const owner = Object.keys(SESSIONS).find(p => SESSIONS[p].some(s => s.id === id))
+  const s = SESSIONS[owner]?.find(x => x.id === id)
+  const agent = AGENTS.find(a => a.name === owner)
+  const name = agent?.display_name || owner || 'Hermes'
+  document.getElementById('title').innerHTML = ''
+  document.getElementById('title').append(s && s.title !== 'Bot Chat' ? s.title : name, Object.assign(document.createElement('span'), { textContent: s && s.title !== 'Bot Chat' ? name : 'Bot chat' }))
+  document.getElementById('msgs').replaceChildren(...sample.map(([w, t]) => Object.assign(document.createElement('div'), { className: 'b' + (w === 'u' ? ' u' : ''), textContent: t })))
+}
+window.addEventListener('demo:open', e => show(e.detail))
+show('default-bot')
+</script>
+</body>
+</html>

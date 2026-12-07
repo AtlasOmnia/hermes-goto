@@ -529,7 +529,7 @@ function Header({ m, s }) {
           ))
     ]),
     el('div', { key: 'sp', className: 'hgt-spacer' }),
-    els('div', { key: 'bell', className: 'hgt-rel', ref: bellRef }, [
+    els('div', { key: 'bell', ref: bellRef }, [
       els('button', { key: 'b', type: 'button', className: 'hgt-icon', title: 'Scheduled reports', 'aria-label': `Scheduled reports, ${unread} unread`, 'aria-haspopup': 'dialog', 'aria-expanded': s.menu === 'bell', onClick: () => { m.setMenu('bell'); if (s.menu !== 'bell') void m.refreshInbox() } }, [
         jsx(Icon, { key: 'i', name: 'bell' }),
         unread > 0 ? el('span', { key: 'n', className: 'hgt-badge' }, unread > 99 ? '99+' : String(unread)) : null
@@ -864,7 +864,7 @@ const CSS = `
 .hgt-root button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
 .hgt-root button:focus-visible,.hgt-root [role=button]:focus-visible{outline:2px solid var(--ui-accent);outline-offset:-2px;border-radius:6px}
 .hgt-rel{position:relative}
-.hgt-top{display:flex;align-items:center;gap:4px;padding:10px 10px 8px}
+.hgt-top{position:relative;display:flex;align-items:center;gap:4px;padding:10px 10px 8px}
 .hgt-spacer{flex:1}
 .hgt-goto{display:flex;align-items:center;gap:7px;white-space:nowrap;padding:5px 9px;border-radius:8px;border:1px solid var(--ui-stroke-secondary);font-weight:600}
 .hgt-goto:hover,.hgt-goto[aria-expanded=true]{border-color:var(--ui-accent)}
@@ -879,7 +879,7 @@ const CSS = `
 .hgt-menuitem:hover{background:var(--ui-row-hover-background)}
 .hgt-count{margin-left:auto;min-width:18px;padding:0 6px;border-radius:9px;background:var(--ui-accent);color:#fff;font-size:11px;text-align:center}
 .hgt-sep{height:1px;margin:6px 4px;background:var(--ui-stroke-tertiary,var(--ui-stroke-secondary))}
-.hgt-bellpop{width:280px}
+.hgt-bellpop{left:10px;right:10px;top:calc(100% - 4px);max-width:340px;margin-left:auto}
 .hgt-pophead{display:flex;align-items:center;padding:4px 6px 8px}
 .hgt-note{display:block;width:100%;text-align:left;padding:7px 22px 7px 8px;border-radius:7px;position:relative}
 .hgt-note:hover{background:var(--ui-row-hover-background)}

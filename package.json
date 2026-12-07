@@ -8,7 +8,10 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "build": "node scripts/build.mjs",
-    "check": "node scripts/build.mjs && node --check desktop/plugin.js && git diff --exit-code desktop/plugin.js"
+    "check": "node scripts/build.mjs && node --check desktop/plugin.js && git diff --exit-code desktop/plugin.js",
+    "demo": "node scripts/serve-demo.mjs"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=20"
+  }
 }

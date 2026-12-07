@@ -7,6 +7,22 @@ Instead of one long list of chats, the left side lists **your agents**. Click an
 (All chats, Inbox, Connections, Hermes Market, Library, Routines, Settings) lives in one
 **Go-To** menu, so the sidebar stays usable in landscape and on small windows.
 
+![Hermes Go-To: the agent list beside a chat](docs/images/overview-light.png)
+
+<sub>Screenshots show made-up sample agents. They are the real plugin rendered by `npm run demo`.</sub>
+
+| One agent: bot card and its chats | Chats in their own column |
+| --- | --- |
+| <img src="docs/images/agent-view.png" alt="An agent's bot card with New chat and Settings, and its chats grouped by day" width="320"> | <img src="docs/images/two-columns.png" alt="Agent list and the selected agent's chats side by side" width="520"> |
+
+| Filter and view | Go-To menu | Scheduled reports |
+| --- | --- | --- |
+| <img src="docs/images/filter.png" alt="Filter popover: show, sort, row density and options" width="260"> | <img src="docs/images/goto-menu.png" alt="Go-To menu listing All chats, Inbox, Connections, Hermes Market, Library, Routines and Settings" width="260"> | <img src="docs/images/bell.png" alt="Bell popover listing scheduled reports with unread dots" width="260"> |
+
+| Reorder mode | Dark theme, detailed rows |
+| --- | --- |
+| <img src="docs/images/reorder.png" alt="Reorder mode with drag handles and up and down arrows" width="300"> | <img src="docs/images/overview-dark.png" alt="Agent list in a dark theme with detailed rows" width="520"> |
+
 ## Features
 
 - **Agent list**: every agent on the connection, with avatars, a "new activity" dot,
@@ -66,7 +82,11 @@ To remove it, turn it off in Capabilities > Plugins, or delete the folder.
 ```sh
 npm test          # unit tests for src/core.mjs (Node 20+)
 npm run build     # writes desktop/plugin.js from src/
+npm run demo      # serves demo/ at http://127.0.0.1:4317/demo/ with sample data
 ```
+
+`demo/` renders the built plugin outside Hermes with a stand-in SDK and sample agents
+(`?theme=dark`, `?width=620`, `?density=detailed`). It is only for screenshots and is not part of the plugin.
 
 `src/core.mjs` is pure state logic with no imports. `src/app.mjs` holds the views and data adapter.
 The build inlines core into one file, because the Desktop loader allows only the SDK and React as imports.
