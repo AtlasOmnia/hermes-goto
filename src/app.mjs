@@ -596,13 +596,16 @@ function sidebarTabs() {
 }
 
 function Header({ m, s }) {
+  const headRef = useRef(null)
+  const tucked = s.prefs.tuckTabs && !IS_NATIVE
+  const pad = useTitlebarClearance(headRef, tucked)
   const gotoRef = useOutside(s.menu === 'goto', m.closeMenu)
   const bellRef = useOutside(s.menu === 'bell', m.closeMenu)
   const appsRef = useOutside(s.menu === 'apps', m.closeMenu)
   const unread = s.inbox.unread
-  return els('div', { className: 'hgt-top' }, [
+  return els('div', { ref: headRef, className: cx('hgt-top', tucked && 'is-tucked'), style: pad ? { paddingLeft: pad } : undefined }, [
     els('div', { key: 'g', className: 'hgt-rel', ref: gotoRef }, [
-      els('button', { key: 'b', type: 'button', className: 'hgt-goto', 'aria-haspopup': 'menu', 'aria-expanded': s.menu === 'goto', onClick: () => m.setMenu('goto') }, [jsx(Icon, { key: 'i', name: 'menu' }), el('span', { key: 't' }, 'Hermes Go-To'), jsx(Icon, { key: 'c', name: 'chevron', size: 12 })]),
+      els('button', { key: 'b', type: 'button', className: 'hgt-goto', 'aria-haspopup': 'menu', 'aria-expanded': s.menu === 'goto', onClick: () => m.setMenu('goto') }, [el('span', { key: 't', className: 'hgt-gotolabel' }, 'Hermes Go-To'), jsx(Icon, { key: 'c', name: 'chevron', size: 12 })]),
       s.menu === 'goto' &&
         el('div', { key: 'm', className: 'hgt-pop hgt-pop-left', role: 'menu' },
           GOTO_ITEMS.map((it, i) =>
@@ -1044,8 +1047,56 @@ function Root({ m }) {
 
 // Hide the sidebar's tab strip only while this list is the active tab; Go-To opens the others.
 // Picking another tab from Go-To brings the strip back, so its Agents tab is one click away.
+// The whole header row goes (tab strip and the empty titlebar band above it), so the list starts at
+// the top. In the native app the row keeps a titlebar-high band for the window controls.
+const ROW_AGENTS = `div:has(> [data-slot=context-menu-trigger] > [role=tablist] > [data-pane-tab-id="${PANE_ID}"][data-active=true])`
+const ROW_CHATS = `div:has(> [data-slot=context-menu-trigger] > [role=tablist] > [data-pane-tab-id="${PLUGIN_ID}:chats"]:only-child)`
 const TUCK_CSS = `[data-slot=context-menu-trigger]:has(> [role=tablist] > [data-pane-tab-id="${PANE_ID}"][data-active=true]){display:none!important}
-[data-slot=context-menu-trigger]:has(> [role=tablist] > [data-pane-tab-id="${PLUGIN_ID}:chats"]:only-child){display:none!important}`
+[data-slot=context-menu-trigger]:has(> [role=tablist] > [data-pane-tab-id="${PLUGIN_ID}:chats"]:only-child){display:none!important}
+html[data-hgt-env=web] ${ROW_AGENTS},html[data-hgt-env=web] ${ROW_CHATS}{display:none!important}
+html[data-hgt-env=web] div:has(> * > * > * > .hgt-chatspane) > div.shrink-0:first-child{display:none!important}
+html[data-hgt-env=native] ${ROW_AGENTS},html[data-hgt-env=native] ${ROW_CHATS}{height:auto!important;min-height:38px}`
+
+const IS_NATIVE = (() => {
+  try {
+    return /Electron/i.test(navigator.userAgent)
+  } catch {
+    return false
+  }
+})()
+
+/** Room to leave on the left of the header for the app's floating titlebar buttons (the sidebar
+ *  toggle) once the header moves up into that band. */
+function useTitlebarClearance(ref, active) {
+  const [pad, setPad] = useState(0)
+  useEffect(() => {
+    if (!active) {
+      setPad(0)
+      return
+    }
+    const measure = () => {
+      const head = ref.current
+      if (!head) return
+      const h = head.getBoundingClientRect()
+      let need = 0
+      for (const el of document.querySelectorAll('div.fixed')) {
+        if (!String(el.className).includes('titlebar-controls')) continue
+        const r = el.getBoundingClientRect()
+        if (!r.width || r.bottom <= h.top || r.top >= h.bottom || r.right <= h.left || r.left >= h.right) continue
+        need = Math.max(need, Math.ceil(r.right - h.left + 6))
+      }
+      setPad(p => (p === need ? p : need))
+    }
+    measure()
+    const t = setInterval(measure, 1500)
+    window.addEventListener('resize', measure)
+    return () => {
+      clearInterval(t)
+      window.removeEventListener('resize', measure)
+    }
+  }, [active])
+  return pad
+}
 
 const CSS = `
 .hgt-root{display:flex;flex-direction:column;height:100%;min-height:0;font-size:13px;color:var(--ui-text-primary);position:relative}
@@ -1054,8 +1105,9 @@ const CSS = `
 .hgt-root button:focus-visible,.hgt-root [role=button]:focus-visible{outline:2px solid var(--ui-accent);outline-offset:-2px;border-radius:6px}
 .hgt-rel{position:relative}
 .hgt-top{position:relative;display:flex;align-items:center;gap:4px;padding:10px 10px 8px}
+.hgt-top.is-tucked{padding-top:4px}
 .hgt-spacer{flex:1}
-.hgt-goto{display:flex;align-items:center;gap:7px;white-space:nowrap;padding:5px 9px;border-radius:8px;border:1px solid var(--ui-stroke-secondary);font-weight:600}
+.hgt-goto{display:flex;align-items:center;gap:6px;white-space:nowrap;min-width:0;padding:5px 8px;border-radius:8px;border:1px solid var(--ui-stroke-secondary);font-weight:600}
 .hgt-goto:hover,.hgt-goto[aria-expanded=true]{border-color:var(--ui-accent)}
 .hgt-icon{position:relative;display:grid;place-items:center;width:28px;height:28px;flex:none;border-radius:7px;color:var(--ui-text-secondary)}
 .hgt-icon:hover,.hgt-icon.is-open{background:var(--ui-control-hover-background,var(--ui-row-hover-background));color:var(--ui-text-primary)}
@@ -1069,7 +1121,10 @@ const CSS = `
 .hgt-count{margin-left:auto;min-width:18px;padding:0 6px;border-radius:9px;background:var(--ui-accent);color:#fff;font-size:11px;text-align:center}
 .hgt-sep{height:1px;margin:6px 4px;background:var(--ui-stroke-tertiary,var(--ui-stroke-secondary))}
 .hgt-appspop{left:10px;right:10px;top:calc(100% - 4px);max-width:300px;max-height:70vh;overflow-y:auto}
-.hgt-apps{font-weight:500;padding:5px 8px}
+.hgt-apps{font-weight:500;padding:5px 7px;flex:none}
+.hgt-gotolabel{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.hgt-top > *{min-width:0}
+.hgt-top .hgt-icon{flex:none}
 .hgt-pad-cap{margin:6px 9px 3px}
 .hgt-appsrow{display:flex;align-items:center}
 .hgt-appsrow .hgt-menuitem{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1189,6 +1244,9 @@ export default {
   version: '0.1.0',
   defaultEnabled: true,
   register(ctx) {
+    try {
+      document.documentElement.dataset.hgtEnv = IS_NATIVE ? 'native' : 'web'
+    } catch {}
     const model = createModel(ctx)
     ctx.onDispose?.(() => model.dispose())
     ctx.register({
