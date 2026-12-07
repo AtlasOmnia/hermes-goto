@@ -32,7 +32,8 @@ export function defaultPrefs(now = 0) {
     pinnedAgents: [],
     agentOrder: [],
     pinnedChats: [],
-    density: 'compact',
+    density: 'comfortable',
+    densityChosen: false,
     twoColumn: true,
     show: 'all',
     sort: 'manual',
@@ -77,7 +78,10 @@ export function normalizePrefs(raw, now = 0) {
     pinnedAgents,
     agentOrder,
     pinnedChats,
-    density: pick(raw.density, DENSITIES, base.density),
+    // A density the user never picked follows the default (now Comfortable), so older saved
+    // preferences move to the new default instead of keeping the old Compact one.
+    density: raw.densityChosen === true ? pick(raw.density, DENSITIES, base.density) : base.density,
+    densityChosen: raw.densityChosen === true,
     twoColumn: raw.twoColumn !== false,
     show: pick(raw.show, SHOWS, base.show),
     sort: pick(raw.sort, SORTS, base.sort),

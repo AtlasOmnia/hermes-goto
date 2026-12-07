@@ -26,7 +26,7 @@ test('normalizePrefs rejects junk and fills defaults', () => {
   assert.deepEqual(C.normalizePrefs('{bad', 5), C.defaultPrefs(5))
   const p = C.normalizePrefs({ version: 1, sectionOrder: ['allAgents', 'x'], density: 'huge', show: 'new', pinnedAgents: [K('a'), K('a'), 'junk'], agentOrder: [K('a'), K('b')], pinnedChats: [{ sessionId: 's', agentKey: K('a'), title: 't' }, { sessionId: 's', agentKey: K('a') }, { sessionId: '', agentKey: K('a') }], seen: { [K('a')]: 9, junk: 1, [K('b')]: 'x' } }, 0)
   assert.deepEqual(p.sectionOrder, ['allAgents', 'pinnedChats', 'pinnedAgents'])
-  assert.equal(p.density, 'compact')
+  assert.equal(p.density, 'comfortable')
   assert.equal(p.show, 'new')
   assert.deepEqual(p.pinnedAgents, [K('a')])
   assert.deepEqual(p.agentOrder, [K('b')], 'a pinned agent never also sits in the unpinned order')
@@ -232,4 +232,12 @@ test('mergePins follows saved order, appends new pins by recency, drops unpinned
   assert.deepEqual(C.mergePins(host, saved).map(p => p.sessionId), ['z', 'y', 'x'])
   assert.equal(C.mergePins(host, saved)[0].title, 'Z')
   assert.deepEqual(C.mergePins(null, saved).map(p => p.sessionId), ['z', 'gone'])
+})
+
+test('density defaults to Comfortable unless the user picked one', () => {
+  assert.equal(C.normalizePrefs(null, 0).density, 'comfortable')
+  assert.equal(C.normalizePrefs({ version: 1, density: 'compact' }, 0).density, 'comfortable')
+  const picked = C.normalizePrefs({ version: 1, density: 'compact', densityChosen: true }, 0)
+  assert.equal(picked.density, 'compact')
+  assert.equal(picked.densityChosen, true)
 })

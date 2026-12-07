@@ -41,7 +41,8 @@ function defaultPrefs(now = 0) {
     pinnedAgents: [],
     agentOrder: [],
     pinnedChats: [],
-    density: 'compact',
+    density: 'comfortable',
+    densityChosen: false,
     twoColumn: true,
     show: 'all',
     sort: 'manual',
@@ -86,7 +87,10 @@ function normalizePrefs(raw, now = 0) {
     pinnedAgents,
     agentOrder,
     pinnedChats,
-    density: pick(raw.density, DENSITIES, base.density),
+    // A density the user never picked follows the default (now Comfortable), so older saved
+    // preferences move to the new default instead of keeping the old Compact one.
+    density: raw.densityChosen === true ? pick(raw.density, DENSITIES, base.density) : base.density,
+    densityChosen: raw.densityChosen === true,
     twoColumn: raw.twoColumn !== false,
     show: pick(raw.show, SHOWS, base.show),
     sort: pick(raw.sort, SORTS, base.sort),
@@ -770,12 +774,13 @@ function createModel(ctx) {
     placeSection: (id, before) => setPrefs(C.placeSection(state.prefs, id, before)),
     stepPinnedChat: (id, d) => setPrefs(C.stepPinnedChat({ ...state.prefs, pinnedChats: actions.pinnedChats() }, id, d)),
     placePinnedChat: (id, before) => setPrefs(C.placePinnedChat({ ...state.prefs, pinnedChats: actions.pinnedChats() }, id, before)),
+    setDensity: density => setPrefs({ ...state.prefs, density, densityChosen: true }),
     setPref(name, value) {
       const next = C.normalizePrefs({ ...state.prefs, [name]: value }, state.prefs.installedAt)
       if (name === 'sort' && value !== 'manual') set({ edit: false })
       setPrefs(next)
     },
-    resetView: () => setPrefs({ ...state.prefs, show: 'all', sort: 'manual', density: 'compact', twoColumn: true }),
+    resetView: () => setPrefs({ ...state.prefs, show: 'all', sort: 'manual', density: 'comfortable', densityChosen: false, twoColumn: true }),
     setEdit(edit) {
       if (edit && state.prefs.sort !== 'manual') setPrefs({ ...state.prefs, sort: 'manual' })
       set({ edit, menu: null })
@@ -1075,7 +1080,7 @@ function SearchRow({ m, s }) {
         el('div', { key: 'c2', className: 'hgt-cap' }, 'Sort agents'),
         jsx(Seg, { key: 's2', name: 'sort', value: p.sort, onPick: v => m.setPref('sort', v) }),
         el('div', { key: 'c3', className: 'hgt-cap' }, 'Row density'),
-        jsx(Seg, { key: 's3', name: 'density', value: p.density, onPick: v => m.setPref('density', v) }),
+        jsx(Seg, { key: 's3', name: 'density', value: p.density, onPick: v => m.setDensity(v) }),
         el('div', { key: 'x', className: 'hgt-sep' }),
         els('button', { key: 't1', type: 'button', role: 'switch', 'aria-checked': p.twoColumn, className: 'hgt-row', onClick: () => m.setPref('twoColumn', !p.twoColumn) }, [el('span', { key: 'l' }, 'Chats in their own column'), el('span', { key: 'w', className: cx('hgt-switch', p.twoColumn && 'is-on') })]),
         els('button', { key: 't3', type: 'button', role: 'switch', 'aria-checked': p.tuckTabs, className: 'hgt-row', onClick: () => m.setPref('tuckTabs', !p.tuckTabs) }, [el('span', { key: 'l' }, 'Open sidebar tabs from Go-To'), el('span', { key: 'w', className: cx('hgt-switch', p.tuckTabs && 'is-on') })]),
@@ -1380,7 +1385,8 @@ const TUCK_CSS = `[data-slot=context-menu-trigger]:has(> [role=tablist] > [data-
 
 const CSS = `
 .hgt-root{display:flex;flex-direction:column;height:100%;min-height:0;font-size:13px;color:var(--ui-text-primary);position:relative}
-.hgt-root button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+/* Low-specificity reset so each control's own padding below wins. */
+:where(.hgt-root) button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
 .hgt-root button:focus-visible,.hgt-root [role=button]:focus-visible{outline:2px solid var(--ui-accent);outline-offset:-2px;border-radius:6px}
 .hgt-rel{position:relative}
 .hgt-top{position:relative;display:flex;align-items:center;gap:4px;padding:10px 10px 8px}

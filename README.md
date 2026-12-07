@@ -37,7 +37,7 @@ so the sidebar stays usable in landscape and on small windows.
 - **Reorder** agents, pinned chats and whole sections: drag, the arrow buttons in
   *Reorder* mode, or Alt+Up / Alt+Down on a focused agent.
 - **Filter and view** (funnel button): show All / New / Working / Needs you; sort by
-  My order / Recent / A-Z; Compact, Comfortable or Detailed rows.
+  My order / Recent / A-Z; Compact, Comfortable (default) or Detailed rows.
 - **Go-To holds the sidebar tabs**: the Sessions / Bots / Launch tab strip is tucked away while
   the agent list is showing, and every other sidebar tab is listed in Go-To. Opening one brings
   the strip back, so the Agents tab is one click away. Turn off *Open sidebar tabs from Go-To*

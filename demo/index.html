@@ -76,7 +76,7 @@ const q = new URLSearchParams(location.search)
 if (q.get('theme') === 'dark') document.documentElement.classList.add('dark')
 document.getElementById('side').style.width = (q.get('width') || '320') + 'px'
 
-const store = new Map([['prefs.v1', { ...seedPrefs(), ...(q.get('density') ? { density: q.get('density') } : {}), ...(q.get('columns') === '2' ? { twoColumn: false } : {}) }], ['fronted.v1', true]])
+const store = new Map([['prefs.v1', { ...seedPrefs(), ...(q.get('density') ? { density: q.get('density'), densityChosen: true } : {}), ...(q.get('columns') === '2' ? { twoColumn: false } : {}) }], ['fronted.v1', true]])
 const ctx = {
   storage: { get: (k, d) => (store.has(k) ? store.get(k) : d), set: (k, v) => store.set(k, v) },
   register(c) {
