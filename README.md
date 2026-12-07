@@ -90,6 +90,23 @@ To remove it, turn it off in Capabilities > Plugins, or delete the folder.
 - Preferences (order, pins, filters, density, read markers, and the titles of pinned chats)
   are kept in the plugin's own local storage on this machine.
 
+## For plugin authors: list your pages in Apps
+
+Plugins can't read each other's sidebar links through the SDK, so Go-To offers a small hand-off.
+Publish your pages on a shared object and they appear under **Apps > Pages** (hidden while your
+plugin is switched off):
+
+```js
+register(ctx) {
+  const apps = (globalThis.__hermesGoToApps ||= {})
+  apps['my-plugin'] = [{ path: '/my-page', label: 'My page', codicon: 'calendar', plugin: 'my-plugin' }]
+  ctx.onDispose?.(() => delete apps['my-plugin'])
+}
+```
+
+To keep your page out of the classic sidebar at the same time, also register a
+`sidebarNav.prefs` contribution with `hide: ['my-plugin:<nav id>']`.
+
 ## Develop
 
 ```sh

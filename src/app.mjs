@@ -632,6 +632,44 @@ function Header({ m, s }) {
 
 /** Apps: the other sidebar tabs (Bots and other plugin panes), the plugin pages the user saved, and
  *  a way to save the page on screen. Plugins can't list each other's pages, so pages are added here. */
+/** Pages other plugins list in Apps. A plugin publishes them on a shared object, keyed by its id:
+ *    const apps = (globalThis.__hermesGoToApps ||= {})
+ *    apps['my-plugin'] = [{ path: '/my-page', label: 'My page', codicon: 'calendar', plugin: 'my-plugin' }]
+ *  An entry whose `plugin` the user switched off in Capabilities > Plugins is left out.
+ *    ctx.onDispose?.(() => delete apps['my-plugin'])
+ *  (Plugins can't read each other's contributions through the SDK, so this is the hand-off.) */
+function providedApps() {
+  const sources = globalThis.__hermesGoToApps
+  if (!sources || typeof sources !== 'object') return []
+  let decisions = {}
+  try {
+    decisions = SDK.host?.pluginDecisions?.get?.() ?? {}
+  } catch {}
+  const out = []
+  const seen = new Set()
+  for (const list of Object.values(sources)) {
+    for (const app of Array.isArray(list) ? list : []) {
+      const path = typeof app?.path === 'string' ? app.path : ''
+      const label = typeof app?.label === 'string' ? app.label.slice(0, 60) : ''
+      if (!label || !path.startsWith('/') || seen.has(path)) continue
+      if (typeof app.plugin === 'string' && decisions?.[app.plugin] === false) continue
+      seen.add(path)
+      out.push({ path, label, codicon: typeof app.codicon === 'string' ? app.codicon : '' })
+    }
+  }
+  return out
+}
+
+function AppIcon({ name }) {
+  const Codicon = SDK.Codicon
+  if (!name || typeof Codicon !== 'function') return el('span', { className: 'hgt-appicon' })
+  try {
+    return el('span', { className: 'hgt-appicon' }, jsx(Codicon, { name }))
+  } catch {
+    return el('span', { className: 'hgt-appicon' })
+  }
+}
+
 function AppsMenu({ m, s }) {
   const tabs = sidebarTabs()
   const here = (() => {
@@ -641,18 +679,23 @@ function AppsMenu({ m, s }) {
       return '/'
     }
   })()
-  const canAdd = C.isPagePath(here) && !s.prefs.apps.some(a => a.path === here)
+  const provided = providedApps()
+  const saved = s.prefs.apps.filter(a => !provided.some(p => p.path === a.path))
+  const canAdd = C.isPagePath(here) && !s.prefs.apps.some(a => a.path === here) && !provided.some(p => p.path === here)
   return els('div', { className: 'hgt-pop hgt-appspop', role: 'menu', 'aria-label': 'Apps' }, [
     tabs.length ? el('div', { key: 'tc', className: 'hgt-cap hgt-pad-cap' }, 'Sidebar tabs') : null,
-    ...tabs.map(t => el('button', { key: 't' + t.id, type: 'button', role: 'menuitem', className: 'hgt-menuitem', onClick: () => m.openTab(t.id) }, t.label)),
+    ...tabs.map(t => els('button', { key: 't' + t.id, type: 'button', role: 'menuitem', className: 'hgt-menuitem', onClick: () => m.openTab(t.id) }, [jsx(AppIcon, { key: 'i', name: 'layout-sidebar-left' }), el('span', { key: 'l' }, t.label)])),
     el('div', { key: 'pc', className: 'hgt-cap hgt-pad-cap' }, 'Pages'),
-    ...s.prefs.apps.map(app =>
+    ...provided.map(app =>
+      els('button', { key: 'g' + app.path, type: 'button', role: 'menuitem', className: 'hgt-menuitem', onClick: () => m.go(app.path) }, [jsx(AppIcon, { key: 'i', name: app.codicon }), el('span', { key: 'l' }, app.label)])
+    ),
+    ...saved.map(app =>
       els('div', { key: 'p' + app.path, className: 'hgt-appsrow' }, [
-        el('button', { key: 'o', type: 'button', role: 'menuitem', className: 'hgt-menuitem', onClick: () => m.go(app.path) }, app.label),
+        els('button', { key: 'o', type: 'button', role: 'menuitem', className: 'hgt-menuitem', onClick: () => m.go(app.path) }, [jsx(AppIcon, { key: 'i', name: '' }), el('span', { key: 'l' }, app.label)]),
         el('button', { key: 'x', type: 'button', className: 'hgt-appsx', title: 'Remove from Apps', 'aria-label': `Remove ${app.label} from Apps`, onClick: () => m.removeApp(app.path) }, jsx(Icon, { name: 'x', size: 12 }))
       ])
     ),
-    s.prefs.apps.length ? null : el('div', { key: 'e', className: 'hgt-muted hgt-appsempty' }, 'Open a plugin page, then add it here.'),
+    provided.length || saved.length ? null : el('div', { key: 'e', className: 'hgt-muted hgt-appsempty' }, 'Open a plugin page, then add it here.'),
     el('div', { key: 's', className: 'hgt-sep', role: 'separator' }),
     el('button', { key: 'add', type: 'button', role: 'menuitem', className: 'hgt-menuitem', disabled: !canAdd, onClick: () => m.addCurrentPage() }, canAdd ? `Add this page: ${C.labelFor(here, document.title)}` : 'Add this page (open a page first)'),
     el('button', { key: 'mp', type: 'button', role: 'menuitem', className: 'hgt-menuitem', onClick: () => m.go('/capabilities?tab=plugins') }, 'Manage plugins')
@@ -1032,6 +1075,7 @@ const CSS = `
 .hgt-appsrow .hgt-menuitem{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hgt-appsx{display:grid;place-items:center;flex:none;width:24px;height:24px;border-radius:6px;color:var(--ui-text-tertiary)}
 .hgt-appsx:hover{background:var(--ui-row-hover-background);color:var(--ui-text-primary)}
+.hgt-appicon{display:inline-grid;place-items:center;width:16px;margin-right:8px;flex:none;color:var(--ui-text-secondary)}
 .hgt-appsempty{padding:4px 9px 6px;font-size:12px}
 .hgt-menuitem[disabled]{opacity:.45;cursor:default}
 .hgt-menuitem[disabled]:hover{background:none}
