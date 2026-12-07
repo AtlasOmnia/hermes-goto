@@ -47,6 +47,7 @@ function defaultPrefs(now = 0) {
     show: 'all',
     sort: 'manual',
     pinnedChatsOpen: true,
+    apps: [],
     tuckNav: true,
     tuckTabs: true,
     seen: {}
@@ -95,6 +96,7 @@ function normalizePrefs(raw, now = 0) {
     show: pick(raw.show, SHOWS, base.show),
     sort: pick(raw.sort, SORTS, base.sort),
     pinnedChatsOpen: raw.pinnedChatsOpen !== false,
+    apps: normalizeApps(raw.apps),
     tuckNav: raw.tuckNav !== false,
     tuckTabs: raw.tuckTabs !== false,
     seen
@@ -428,7 +430,63 @@ function mergePins(hostPins, saved) {
   return out
 }
 
-const C = Object.freeze({ PREFS_KEY, SECTION_IDS, DENSITIES, SHOWS, SORTS, TUCKED_NAV_IDS, agentKey, parseAgentKey, defaultPrefs, normalizePrefs, buildAgents, arrangeAgents, isNew, viewAgents, placeAgent, stepAgent, togglePinAgent, stepSection, placeSection, togglePinChat, stepPinnedChat, placePinnedChat, refreshPinnedTitles, markSeen, sessionTitle, BACKGROUND_SOURCES, chatRows, groupChats, liveState, sessionStates, initials, shortAge, safeAvatar, mergeInbox, pinnedRows, mergePins })
+const MAX_APPS = 24
+
+/** Saved Apps-menu pages: { path, label }, path a hash route like '/calendar'. */
+function normalizeApps(list) {
+  const out = []
+  const seen = new Set()
+  for (const a of Array.isArray(list) ? list : []) {
+    const path = str(a?.path)
+    const label = str(a?.label).slice(0, 60)
+    if (!isPagePath(path) || !label || seen.has(path)) continue
+    seen.add(path)
+    out.push({ path, label })
+    if (out.length >= MAX_APPS) break
+  }
+  return out
+}
+
+/** A page route that can be saved to Apps: not the chat root and not a chat (session) route. */
+function isPagePath(path) {
+  const p = str(path)
+  if (!p.startsWith('/') || p === '/' || p.length > 200) return false
+  const first = p.slice(1).split(/[/?#]/)[0]
+  if (!first) return false
+  if (/^(local-|\d{8}_\d{6})/.test(first)) return false
+  if (['new', 'session', 'sessions', 'chat'].includes(first)) return false
+  return true
+}
+
+/** Turn a window title such as "(2) ● Calendar · Hermes" into "Calendar". */
+function pageLabel(title) {
+  let t = str(title).replace(/^\(\d+\)\s*/, '').replace(/^[●•]\s*/, '')
+  t = t.replace(/\s*[·—-]\s*Hermes(?: Agent)?\s*$/i, '').trim()
+  return t.slice(0, 60)
+}
+
+function addApp(prefs, app) {
+  const apps = normalizeApps([...prefs.apps.filter(a => a.path !== app?.path), app])
+  return apps.length === prefs.apps.length && prefs.apps.some(a => a.path === app?.path) ? prefs : { ...prefs, apps }
+}
+
+function removeApp(prefs, path) {
+  return { ...prefs, apps: prefs.apps.filter(a => a.path !== path) }
+}
+
+/** A readable name for a page route: '/inbox-triage?x=1' → 'Inbox triage'. */
+function pathLabel(path) {
+  const seg = str(path).replace(/^\//, '').split(/[/?#]/)[0].replace(/[-_]+/g, ' ').trim()
+  return seg ? (seg.charAt(0).toUpperCase() + seg.slice(1)).slice(0, 60) : ''
+}
+
+/** The Apps label for a page: the window title when it names the page, else the route. */
+function labelFor(path, title) {
+  const t = pageLabel(title)
+  return t && !/^hermes( agent)?$/i.test(t) ? t : pathLabel(path)
+}
+
+const C = Object.freeze({ PREFS_KEY, SECTION_IDS, DENSITIES, SHOWS, SORTS, TUCKED_NAV_IDS, agentKey, parseAgentKey, defaultPrefs, normalizePrefs, buildAgents, arrangeAgents, isNew, viewAgents, placeAgent, stepAgent, togglePinAgent, stepSection, placeSection, togglePinChat, stepPinnedChat, placePinnedChat, refreshPinnedTitles, markSeen, sessionTitle, BACKGROUND_SOURCES, chatRows, groupChats, liveState, sessionStates, initials, shortAge, safeAvatar, mergeInbox, pinnedRows, mergePins, normalizeApps, isPagePath, pageLabel, addApp, removeApp, pathLabel, labelFor })
 // ── app ──
 
 
@@ -794,6 +852,17 @@ function createModel(ctx) {
         if (path !== 'chats') host.navigate(path)
       } catch {}
     },
+    addCurrentPage() {
+      let path = '/'
+      try {
+        path = window.location.hash.replace(/^#/, '') || '/'
+      } catch {}
+      if (!C.isPagePath(path)) return
+      const label = C.labelFor(path, typeof document !== 'undefined' ? document.title : '')
+      setPrefs(C.addApp(state.prefs, { path, label }))
+      set({ menu: null })
+    },
+    removeApp: path => setPrefs(C.removeApp(state.prefs, path)),
     openTab(id) {
       set({ menu: null })
       try {
@@ -921,7 +990,9 @@ function Icon({ name, size = 16 }) {
     grip: [['path', { d: 'M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01', strokeWidth: 2.2 }]],
     plus: [['path', { d: 'M8 3v10M3 8h10' }]],
     gear: [['circle', { cx: 8, cy: 8, r: 2 }], ['path', { d: 'M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2' }]],
-    chat: [['path', { d: 'M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z' }]]
+    chat: [['path', { d: 'M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z' }]],
+    grid: [['rect', { x: 2.5, y: 2.5, width: 4.5, height: 4.5, rx: 1 }], ['rect', { x: 9, y: 2.5, width: 4.5, height: 4.5, rx: 1 }], ['rect', { x: 2.5, y: 9, width: 4.5, height: 4.5, rx: 1 }], ['rect', { x: 9, y: 9, width: 4.5, height: 4.5, rx: 1 }]],
+    x: [['path', { d: 'M4.5 4.5l7 7M11.5 4.5l-7 7' }]]
   }
   return jsx('svg', { ...p, children: (paths[name] || []).map(([t, a], i) => jsx(t, { ...a, key: i })) })
 }
@@ -988,7 +1059,6 @@ const GOTO_ITEMS = [
   { label: 'Hermes Market', path: '/capabilities' },
   { label: 'Library', path: '/artifacts' },
   { label: 'Routines', path: '/cron' },
-  { label: 'Plugins', path: '/capabilities?tab=plugins' },
   { sep: true },
   { label: 'Settings', path: '/settings' }
 ]
@@ -1012,13 +1082,14 @@ function sidebarTabs() {
 function Header({ m, s }) {
   const gotoRef = useOutside(s.menu === 'goto', m.closeMenu)
   const bellRef = useOutside(s.menu === 'bell', m.closeMenu)
+  const appsRef = useOutside(s.menu === 'apps', m.closeMenu)
   const unread = s.inbox.unread
   return els('div', { className: 'hgt-top' }, [
     els('div', { key: 'g', className: 'hgt-rel', ref: gotoRef }, [
       els('button', { key: 'b', type: 'button', className: 'hgt-goto', 'aria-haspopup': 'menu', 'aria-expanded': s.menu === 'goto', onClick: () => m.setMenu('goto') }, [jsx(Icon, { key: 'i', name: 'menu' }), el('span', { key: 't' }, 'Hermes Go-To'), jsx(Icon, { key: 'c', name: 'chevron', size: 12 })]),
       s.menu === 'goto' &&
         el('div', { key: 'm', className: 'hgt-pop hgt-pop-left', role: 'menu' },
-          [...GOTO_ITEMS.slice(0, 2), ...sidebarTabs().map(t => ({ label: t.label, pane: t.id })), ...GOTO_ITEMS.slice(2)].map((it, i) =>
+          GOTO_ITEMS.map((it, i) =>
             it.sep
               ? el('div', { key: i, className: 'hgt-sep', role: 'separator' })
               : els('button', { key: i, type: 'button', role: 'menuitem', className: 'hgt-menuitem', onClick: () => (it.action === 'agents' ? m.showAgents() : it.pane ? m.openTab(it.pane) : m.go(it.path)) }, [
@@ -1026,6 +1097,10 @@ function Header({ m, s }) {
                   it.badge === 'inbox' && unread > 0 ? el('span', { key: 'b', className: 'hgt-count' }, String(unread)) : null
                 ])
           ))
+    ]),
+    els('div', { key: 'apps', ref: appsRef }, [
+      els('button', { key: 'b', type: 'button', className: 'hgt-goto hgt-apps', 'aria-haspopup': 'menu', 'aria-expanded': s.menu === 'apps', onClick: () => m.setMenu('apps') }, [jsx(Icon, { key: 'i', name: 'grid', size: 14 }), el('span', { key: 't' }, 'Apps')]),
+      s.menu === 'apps' && jsx(AppsMenu, { key: 'm', m, s })
     ]),
     el('div', { key: 'sp', className: 'hgt-spacer' }),
     els('div', { key: 'bell', ref: bellRef }, [
@@ -1036,6 +1111,35 @@ function Header({ m, s }) {
       s.menu === 'bell' && jsx(BellPop, { key: 'p', m, s })
     ]),
     el('button', { key: 'new', type: 'button', className: 'hgt-icon', title: 'New chat', 'aria-label': 'New chat', onClick: () => m.newChat(s.selected) }, jsx(Icon, { name: 'pencil' }))
+  ])
+}
+
+/** Apps: the other sidebar tabs (Bots and other plugin panes), the plugin pages the user saved, and
+ *  a way to save the page on screen. Plugins can't list each other's pages, so pages are added here. */
+function AppsMenu({ m, s }) {
+  const tabs = sidebarTabs()
+  const here = (() => {
+    try {
+      return window.location.hash.replace(/^#/, '') || '/'
+    } catch {
+      return '/'
+    }
+  })()
+  const canAdd = C.isPagePath(here) && !s.prefs.apps.some(a => a.path === here)
+  return els('div', { className: 'hgt-pop hgt-appspop', role: 'menu', 'aria-label': 'Apps' }, [
+    tabs.length ? el('div', { key: 'tc', className: 'hgt-cap hgt-pad-cap' }, 'Sidebar tabs') : null,
+    ...tabs.map(t => el('button', { key: 't' + t.id, type: 'button', role: 'menuitem', className: 'hgt-menuitem', onClick: () => m.openTab(t.id) }, t.label)),
+    el('div', { key: 'pc', className: 'hgt-cap hgt-pad-cap' }, 'Pages'),
+    ...s.prefs.apps.map(app =>
+      els('div', { key: 'p' + app.path, className: 'hgt-appsrow' }, [
+        el('button', { key: 'o', type: 'button', role: 'menuitem', className: 'hgt-menuitem', onClick: () => m.go(app.path) }, app.label),
+        el('button', { key: 'x', type: 'button', className: 'hgt-appsx', title: 'Remove from Apps', 'aria-label': `Remove ${app.label} from Apps`, onClick: () => m.removeApp(app.path) }, jsx(Icon, { name: 'x', size: 12 }))
+      ])
+    ),
+    s.prefs.apps.length ? null : el('div', { key: 'e', className: 'hgt-muted hgt-appsempty' }, 'Open a plugin page, then add it here.'),
+    el('div', { key: 's', className: 'hgt-sep', role: 'separator' }),
+    el('button', { key: 'add', type: 'button', role: 'menuitem', className: 'hgt-menuitem', disabled: !canAdd, onClick: () => m.addCurrentPage() }, canAdd ? `Add this page: ${C.labelFor(here, document.title)}` : 'Add this page (open a page first)'),
+    el('button', { key: 'mp', type: 'button', role: 'menuitem', className: 'hgt-menuitem', onClick: () => m.go('/capabilities?tab=plugins') }, 'Manage plugins')
   ])
 }
 
@@ -1405,6 +1509,16 @@ const CSS = `
 .hgt-menuitem:hover{background:var(--ui-row-hover-background)}
 .hgt-count{margin-left:auto;min-width:18px;padding:0 6px;border-radius:9px;background:var(--ui-accent);color:#fff;font-size:11px;text-align:center}
 .hgt-sep{height:1px;margin:6px 4px;background:var(--ui-stroke-tertiary,var(--ui-stroke-secondary))}
+.hgt-appspop{left:10px;right:10px;top:calc(100% - 4px);max-width:300px;max-height:70vh;overflow-y:auto}
+.hgt-apps{font-weight:500;padding:5px 8px}
+.hgt-pad-cap{margin:6px 9px 3px}
+.hgt-appsrow{display:flex;align-items:center}
+.hgt-appsrow .hgt-menuitem{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hgt-appsx{display:grid;place-items:center;flex:none;width:24px;height:24px;border-radius:6px;color:var(--ui-text-tertiary)}
+.hgt-appsx:hover{background:var(--ui-row-hover-background);color:var(--ui-text-primary)}
+.hgt-appsempty{padding:4px 9px 6px;font-size:12px}
+.hgt-menuitem[disabled]{opacity:.45;cursor:default}
+.hgt-menuitem[disabled]:hover{background:none}
 .hgt-bellpop{left:10px;right:10px;top:calc(100% - 4px);max-width:340px;margin-left:auto}
 .hgt-pophead{display:flex;align-items:center;padding:4px 6px 8px}
 .hgt-note{display:block;width:100%;text-align:left;padding:7px 22px 7px 8px;border-radius:7px;position:relative}

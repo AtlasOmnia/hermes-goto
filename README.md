@@ -3,8 +3,8 @@
 An agent-first sidebar for [Hermes Agent](https://github.com/NousResearch/hermes-agent) Desktop.
 
 Three columns: **your agents**, then the selected agent's **bot chat** with **all of its chats**,
-then the conversation. Everything else (All chats, other sidebar tabs such as Bots, Inbox,
-Connections, Hermes Market, Library, Routines, Plugins, Settings) lives in one **Go-To** menu,
+then the conversation. Hermes's own places (All chats, Inbox, Connections, Hermes Market, Library,
+Routines, Settings) live in one **Go-To** menu, and plugins live in an **Apps** menu beside it,
 so the sidebar stays usable in landscape and on small windows.
 
 ![Hermes Go-To: agents, the selected agent's chats, and the conversation](docs/images/overview-light.png)
@@ -13,11 +13,11 @@ so the sidebar stays usable in landscape and on small windows.
 
 | Two-column mode | Filter and view | Go-To menu |
 | --- | --- | --- |
-| <img src="docs/images/agent-view.png" alt="An agent's bot card with New chat and Settings, and its chats grouped by day" width="250"> | <img src="docs/images/filter.png" alt="Filter popover: show, sort, row density and options" width="250"> | <img src="docs/images/goto-menu.png" alt="Go-To menu listing All chats, Inbox, Connections, Hermes Market, Library, Routines and Settings" width="250"> |
+| <img src="docs/images/agent-view.png" alt="An agent's bot card with New chat and Settings, and its chats grouped by day" width="250"> | <img src="docs/images/filter.png" alt="Filter popover: show, sort, row density and options" width="250"> | <img src="docs/images/goto-menu.png" alt="Go-To menu listing Agents, All chats, Inbox, Agents page, Connections, Hermes Market, Library, Routines and Settings" width="250"> |
 
-| Scheduled reports | Reorder mode |
-| --- | --- |
-| <img src="docs/images/bell.png" alt="Bell popover listing scheduled reports with unread dots" width="250"> | <img src="docs/images/reorder.png" alt="Reorder mode with drag handles and up and down arrows" width="250"> |
+| Apps menu | Scheduled reports | Reorder mode |
+| --- | --- | --- |
+| <img src="docs/images/apps-menu.png" alt="Apps menu listing saved plugin pages, Add this page and Manage plugins" width="250"> | <img src="docs/images/bell.png" alt="Bell popover listing scheduled reports with unread dots" width="250"> | <img src="docs/images/reorder.png" alt="Reorder mode with drag handles and up and down arrows" width="250"> |
 
 **Dark theme, detailed rows:**
 
@@ -39,10 +39,13 @@ so the sidebar stays usable in landscape and on small windows.
   *Reorder* mode, or Alt+Up / Alt+Down on a focused agent.
 - **Filter and view** (funnel button): show All / New / Working / Needs you; sort by
   My order / Recent / A-Z; Compact, Comfortable (default) or Detailed rows.
-- **Go-To holds the sidebar tabs**: the Sessions / Bots / Launch tab strip is tucked away while
-  the agent list is showing, and every other sidebar tab is listed in Go-To. Opening one brings
-  the strip back, so the Agents tab is one click away. Turn off *Open sidebar tabs from Go-To*
-  to keep the strip.
+- **Apps menu** for plugins: every other sidebar tab (such as Bots) is listed there, plus the
+  plugin pages you save with *Add this page* (open the page, then pick it from Apps; remove with x).
+  Plugins can't list each other's pages, so pages are added this way. *Manage plugins* opens
+  Capabilities > Plugins.
+- **Tucked tab strip**: the sidebar's tab strip is hidden while the agent list is showing; opening
+  another tab from Apps or Go-To brings it back, so the Agents tab is one click away. Turn off
+  *Open sidebar tabs from Go-To* in the filter menu to keep the strip.
 - **Bell**: unread count from the scheduled-reports Inbox, with a quick list and
   *Mark all read*.
 - **Mark all read** (double check) clears the new-activity dots.

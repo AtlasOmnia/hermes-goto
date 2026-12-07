@@ -241,3 +241,26 @@ test('density defaults to Comfortable unless the user picked one', () => {
   assert.equal(picked.density, 'compact')
   assert.equal(picked.densityChosen, true)
 })
+
+test('Apps pages: only page routes, labels from titles, add/remove', () => {
+  assert.equal(C.isPagePath('/calendar'), true)
+  assert.equal(C.isPagePath('/capabilities?tab=plugins'), true)
+  assert.equal(C.isPagePath('/'), false)
+  assert.equal(C.isPagePath('/20261014_015038_501e01'), false)
+  assert.equal(C.isPagePath('/local-abc'), false)
+  assert.equal(C.pageLabel('(2) ● Calendar · Hermes'), 'Calendar')
+  assert.equal(C.pageLabel('Floor plans — Hermes'), 'Floor plans')
+  let p = C.normalizePrefs(null, 0)
+  assert.deepEqual(p.apps, [])
+  p = C.addApp(p, { path: '/calendar', label: 'Calendar' })
+  p = C.addApp(p, { path: '/notes', label: 'Notes' })
+  assert.deepEqual(p.apps.map(a => a.path), ['/calendar', '/notes'])
+  assert.deepEqual(C.removeApp(p, '/calendar').apps.map(a => a.path), ['/notes'])
+  assert.deepEqual(C.normalizePrefs({ version: 1, apps: [{ path: '/x', label: 'X' }, { path: 'bad', label: 'B' }, { path: '/x', label: 'dup' }] }, 0).apps, [{ path: '/x', label: 'X' }])
+})
+
+test('labelFor falls back to the route when the title is just Hermes', () => {
+  assert.equal(C.labelFor('/inbox-triage', '(2) Hermes'), 'Inbox triage')
+  assert.equal(C.labelFor('/calendar', 'Calendar · Hermes'), 'Calendar')
+  assert.equal(C.pathLabel('/capabilities?tab=plugins'), 'Capabilities')
+})

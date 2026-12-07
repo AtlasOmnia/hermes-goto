@@ -76,6 +76,7 @@ export function seedPrefs() {
       { sessionId: 'writer-0', agentKey: key('writer'), title: 'Launch post draft' },
       { sessionId: 'coder-1', agentKey: key('coder'), title: 'Add dark mode to settings' }
     ],
-    seen: Object.fromEntries(AGENTS.map(a => [key(a.name), ago(1)]))
+    seen: Object.fromEntries(AGENTS.map(a => [key(a.name), ago(1)])),
+    apps: [{ path: '/calendar', label: 'Calendar' }, { path: '/notes', label: 'Notes' }, { path: '/budget', label: 'Budget' }]
   }
 }

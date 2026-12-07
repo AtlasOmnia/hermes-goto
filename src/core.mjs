@@ -38,6 +38,7 @@ export function defaultPrefs(now = 0) {
     show: 'all',
     sort: 'manual',
     pinnedChatsOpen: true,
+    apps: [],
     tuckNav: true,
     tuckTabs: true,
     seen: {}
@@ -86,6 +87,7 @@ export function normalizePrefs(raw, now = 0) {
     show: pick(raw.show, SHOWS, base.show),
     sort: pick(raw.sort, SORTS, base.sort),
     pinnedChatsOpen: raw.pinnedChatsOpen !== false,
+    apps: normalizeApps(raw.apps),
     tuckNav: raw.tuckNav !== false,
     tuckTabs: raw.tuckTabs !== false,
     seen
@@ -417,4 +419,60 @@ export function mergePins(hostPins, saved) {
   const rest = [...byId.values()].sort((x, y) => (y.at ?? 0) - (x.at ?? 0))
   for (const p of rest) out.push({ sessionId: p.sessionId, agentKey: p.agentKey, title: p.title })
   return out
+}
+
+const MAX_APPS = 24
+
+/** Saved Apps-menu pages: { path, label }, path a hash route like '/calendar'. */
+export function normalizeApps(list) {
+  const out = []
+  const seen = new Set()
+  for (const a of Array.isArray(list) ? list : []) {
+    const path = str(a?.path)
+    const label = str(a?.label).slice(0, 60)
+    if (!isPagePath(path) || !label || seen.has(path)) continue
+    seen.add(path)
+    out.push({ path, label })
+    if (out.length >= MAX_APPS) break
+  }
+  return out
+}
+
+/** A page route that can be saved to Apps: not the chat root and not a chat (session) route. */
+export function isPagePath(path) {
+  const p = str(path)
+  if (!p.startsWith('/') || p === '/' || p.length > 200) return false
+  const first = p.slice(1).split(/[/?#]/)[0]
+  if (!first) return false
+  if (/^(local-|\d{8}_\d{6})/.test(first)) return false
+  if (['new', 'session', 'sessions', 'chat'].includes(first)) return false
+  return true
+}
+
+/** Turn a window title such as "(2) ● Calendar · Hermes" into "Calendar". */
+export function pageLabel(title) {
+  let t = str(title).replace(/^\(\d+\)\s*/, '').replace(/^[●•]\s*/, '')
+  t = t.replace(/\s*[·—-]\s*Hermes(?: Agent)?\s*$/i, '').trim()
+  return t.slice(0, 60)
+}
+
+export function addApp(prefs, app) {
+  const apps = normalizeApps([...prefs.apps.filter(a => a.path !== app?.path), app])
+  return apps.length === prefs.apps.length && prefs.apps.some(a => a.path === app?.path) ? prefs : { ...prefs, apps }
+}
+
+export function removeApp(prefs, path) {
+  return { ...prefs, apps: prefs.apps.filter(a => a.path !== path) }
+}
+
+/** A readable name for a page route: '/inbox-triage?x=1' → 'Inbox triage'. */
+export function pathLabel(path) {
+  const seg = str(path).replace(/^\//, '').split(/[/?#]/)[0].replace(/[-_]+/g, ' ').trim()
+  return seg ? (seg.charAt(0).toUpperCase() + seg.slice(1)).slice(0, 60) : ''
+}
+
+/** The Apps label for a page: the window title when it names the page, else the route. */
+export function labelFor(path, title) {
+  const t = pageLabel(title)
+  return t && !/^hermes( agent)?$/i.test(t) ? t : pathLabel(path)
 }
