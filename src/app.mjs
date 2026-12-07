@@ -1,0 +1,1004 @@
+// Hermes Go-To — desktop half: data adapter, React views, registration.
+// Imports are limited to what the desktop plugin loader allows: the SDK, React and the JSX runtime.
+// scripts/build.mjs inlines ./core.mjs and writes desktop/plugin.js (the file the app loads).
+import * as SDK from '@hermes/plugin-sdk'
+import { jsx, jsxs, Fragment } from 'react/jsx-runtime'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import * as C from './core.mjs'
+
+const PLUGIN_ID = 'hermes-goto'
+const PANE_ID = `${PLUGIN_ID}:agents`
+const FRONTED_KEY = 'fronted.v1'
+const LIST_TIMEOUT = 60000
+const RPC_TIMEOUT = 20000
+const TWO_COLUMN_MIN = 520
+const nowSec = () => Date.now() / 1000
+const tz = () => new Date().getTimezoneOffset()
+
+// ── data + state ─────────────────────────────────────────────────────────────
+
+function createModel(ctx) {
+  const host = SDK.host
+  const listeners = new Set()
+  const timers = new Set()
+  let disposed = false
+  let rosterSeq = 0
+  let routes = []
+
+  let raw = null
+  try {
+    raw = ctx.storage.get(C.PREFS_KEY, null)
+  } catch {}
+  const firstRun = raw == null
+  let state = {
+    prefs: C.normalizePrefs(raw, nowSec()),
+    agents: [],
+    roster: { status: 'idle', error: null },
+    avatars: {},
+    selected: null,
+    view: 'list',
+    sessions: {},
+    live: {},
+    sessionLive: {},
+    inbox: { status: 'idle', items: [], unread: 0 },
+    query: '',
+    chatQuery: '',
+    edit: false,
+    menu: null,
+    focused: host?.state?.focusedStoredSessionId?.get?.() ?? null,
+    windowProfile: host?.state?.profile?.get?.() ?? ''
+  }
+  if (firstRun) persist(state.prefs)
+
+  function emit() {
+    for (const fn of [...listeners]) {
+      try {
+        fn()
+      } catch {}
+    }
+  }
+  function set(patch) {
+    if (disposed) return
+    state = { ...state, ...(typeof patch === 'function' ? patch(state) : patch) }
+    emit()
+  }
+  function persist(prefs) {
+    try {
+      ctx.storage.set(C.PREFS_KEY, prefs)
+    } catch {}
+  }
+  function setPrefs(next) {
+    if (next === state.prefs) return
+    persist(next)
+    set({ prefs: next })
+    if (next.tuckNav !== prevTuck) syncNavPrefs()
+  }
+  const notify = (kind, message) => {
+    try {
+      host.notify?.({ kind, message })
+    } catch {}
+  }
+  const later = (fn, ms) => {
+    const t = setTimeout(() => {
+      timers.delete(t)
+      if (!disposed) fn()
+    }, ms)
+    timers.add(t)
+    return t
+  }
+  const every = (fn, ms) => {
+    const t = setInterval(() => !disposed && fn(), ms)
+    timers.add(t)
+    return t
+  }
+
+  const windowConnection = () => host?.state?.connectionId?.get?.() ?? null
+  function windowRoute() {
+    const profile = host?.state?.profile?.get?.() || 'default'
+    const conn = windowConnection()
+    return (
+      routes.find(r => r.profile === profile && r.targetProfile === profile && (!conn || r.connectionId === conn)) ||
+      routes.find(r => r.profile === profile) ||
+      routes[0] ||
+      null
+    )
+  }
+  const agentByKey = key => state.agents.find(a => a.key === key) || null
+  const sameAsWindow = agent => agent && agent.profile === (host?.state?.profile?.get?.() || '') && (!windowConnection() || agent.connectionId === windowConnection())
+
+  async function rpc(route, method, params, timeout = RPC_TIMEOUT, foreground = false) {
+    if (!route) throw Error('No route')
+    return host.requestProfile(route, method, params, timeout, foreground ? { spawnPriority: 'foreground' } : undefined)
+  }
+
+  // Roster: one profiles.list through the window's own route (never a per-agent backend).
+  async function refreshRoster() {
+    const seq = ++rosterSeq
+    set(s => ({ roster: { status: s.agents.length ? 'ready' : 'loading', error: null } }))
+    try {
+      routes = (await host.profileRoutes()) || []
+      const route = windowRoute()
+      if (!route) throw Error('No connection route for this window')
+      const reply = await rpc(route, 'profiles.list', { include_sessions: true }, LIST_TIMEOUT)
+      if (disposed || seq !== rosterSeq) return
+      const agents = C.buildAgents(reply, routes, route.connectionId)
+      set({ agents, roster: { status: 'ready', error: null } })
+      void loadAvatars(agents, seq)
+      void refreshLive()
+    } catch (error) {
+      if (disposed || seq !== rosterSeq) return
+      set(s => ({ roster: { status: s.agents.length ? 'ready' : 'error', error: error?.message || 'Could not load agents' } }))
+    }
+  }
+
+  const avatarTried = new Set()
+  async function loadAvatars(agents, seq) {
+    const queue = agents.filter(a => a.hasAvatar && !avatarTried.has(a.key))
+    let next = 0
+    const worker = async () => {
+      while (!disposed && seq === rosterSeq && next < queue.length) {
+        const a = queue[next++]
+        avatarTried.add(a.key)
+        try {
+          const reply = await host.request('profiles.get_asset', { name: a.profile, asset: 'avatar' })
+          const data = C.safeAvatar(reply)
+          if (data) set(s => ({ avatars: { ...s.avatars, [a.key]: data } }))
+        } catch {}
+      }
+    }
+    await Promise.all([worker(), worker(), worker()])
+  }
+
+  // Sessions of one agent (on open, then every 30 s while it stays selected).
+  async function loadSessions(key) {
+    const agent = agentByKey(key)
+    if (!agent) return
+    set(s => ({ sessions: { ...s.sessions, [key]: { ...(s.sessions[key] || { rows: [] }), status: s.sessions[key]?.rows?.length ? 'ready' : 'loading' } } }))
+    try {
+      // Read the agent's saved chats from its owning source without starting that agent's backend.
+      const reply = typeof host.listPersistedSessions === 'function'
+        ? await host.listPersistedSessions(agent.route, { profile: agent.profile, limit: 120 })
+        : await rpc(agent.route, 'session.list', { limit: 80 }, RPC_TIMEOUT, true)
+      const rows = C.chatRows(reply?.sessions, agent.canonicalId)
+      set(s => ({ sessions: { ...s.sessions, [key]: { status: 'ready', rows, at: nowSec() } } }))
+      setPrefs(C.refreshPinnedTitles(state.prefs, key, reply?.sessions))
+    } catch (error) {
+      set(s => ({ sessions: { ...s.sessions, [key]: { ...(s.sessions[key] || { rows: [] }), status: 'error', error: error?.message || 'Could not load chats' } } }))
+    }
+  }
+
+  // Live state (working / needs you) for agents active in the last 12 h, pinned agents and the selection.
+  let liveBusy = false
+  async function refreshLive() {
+    if (liveBusy || disposed) return
+    liveBusy = true
+    try {
+      const cutoff = nowSec() - 12 * 3600
+      const keys = new Set(state.prefs.pinnedAgents)
+      if (state.selected) keys.add(state.selected)
+      for (const a of state.agents) if ((a.lastActive ?? 0) > cutoff) keys.add(a.key)
+      const targets = [...keys].map(agentByKey).filter(Boolean).slice(0, 12)
+      const live = {}
+      const sessionLive = {}
+      for (const a of targets) {
+        try {
+          const reply = await rpc(a.route, 'session.active_list', {}, 15000)
+          live[a.key] = C.liveState(reply?.sessions)
+          sessionLive[a.key] = C.sessionStates(reply?.sessions)
+        } catch {
+          live[a.key] = state.live[a.key] ?? null
+        }
+      }
+      set({ live, sessionLive })
+    } finally {
+      liveBusy = false
+    }
+  }
+
+  // Scheduled-report inbox across agents (sequential, background priority).
+  let inboxBusy = false
+  async function refreshInbox() {
+    if (inboxBusy || disposed || !state.agents.length) return
+    inboxBusy = true
+    set(s => ({ inbox: { ...s.inbox, status: s.inbox.items.length ? 'ready' : 'loading' } }))
+    try {
+      const per = []
+      for (const agent of state.agents) {
+        try {
+          per.push({ agent, reply: await rpc(agent.route, 'inbox.list', {}, 15000) })
+        } catch {}
+      }
+      const merged = C.mergeInbox(per)
+      set({ inbox: { status: 'ready', ...merged } })
+    } finally {
+      inboxBusy = false
+    }
+  }
+
+  // ── actions ────────────────────────────────────────────────────────────────
+
+  async function openSession(agent, sessionId) {
+    if (!agent || !sessionId) return
+    try {
+      if (sameAsWindow(agent)) await host.openSession(sessionId)
+      else await host.openSession(sessionId, { route: agent.route })
+    } catch (error) {
+      if (error?.message !== 'Session open was superseded by a newer selection.') notify('error', `Could not open the chat: ${error?.message || 'unknown error'}`)
+    }
+  }
+
+  const actions = {
+    subscribe(fn) {
+      listeners.add(fn)
+      return () => listeners.delete(fn)
+    },
+    getSnapshot: () => state,
+    refreshRoster,
+    setQuery: query => set({ query }),
+    setChatQuery: chatQuery => set({ chatQuery }),
+    setMenu: menu => set(s => ({ menu: s.menu === menu ? null : menu })),
+    closeMenu: () => state.menu && set({ menu: null }),
+    selectAgent(key, wide) {
+      const agent = agentByKey(key)
+      if (!agent) return
+      set({ selected: key, view: wide ? 'list' : 'agent', chatQuery: '' })
+      setPrefs(C.markSeen(state.prefs, [key], nowSec()))
+      void loadSessions(key)
+      void actions.openBot(key)
+    },
+    back: () => set({ view: 'list' }),
+    async openBot(key) {
+      const agent = agentByKey(key)
+      if (!agent) return
+      if (agent.canonicalId) return openSession(agent, agent.canonicalId)
+      const latest = state.sessions[key]?.rows?.[0]
+      if (latest) return openSession(agent, latest.id)
+      return actions.newChat(key)
+    },
+    openChat(key, sessionId) {
+      set({ selected: key })
+      setPrefs(C.markSeen(state.prefs, [key], nowSec()))
+      return openSession(agentByKey(key), sessionId)
+    },
+    openPinned(chat) {
+      const agent = agentByKey(chat.agentKey)
+      if (!agent) return notify('info', 'That agent is not available on this connection.')
+      if (!state.sessions[chat.agentKey]) void loadSessions(chat.agentKey)
+      set({ selected: chat.agentKey })
+      return openSession(agent, chat.sessionId)
+    },
+    newChat(key) {
+      const agent = agentByKey(key || state.selected) || agentByKey(C.agentKey(windowRoute()?.connectionId, host?.state?.profile?.get?.()))
+      try {
+        host.newChat(agent?.profile)
+      } catch (error) {
+        notify('error', error?.message || 'Could not start a new chat')
+      }
+    },
+    agentSettings(key) {
+      const agent = agentByKey(key)
+      if (agent) host.navigate(`/settings?agentProfile=${encodeURIComponent(agent.profile)}`)
+    },
+    reloadChats: key => loadSessions(key),
+    togglePinChat(key, row) {
+      const pinned = state.prefs.pinnedChats.some(c => c.sessionId === row.id)
+      setPrefs(C.togglePinChat(state.prefs, { sessionId: row.id, agentKey: key, title: row.title }))
+      try {
+        host.sessions?.pin?.(row.id, !pinned)
+      } catch {}
+    },
+    unpinChat(chat) {
+      setPrefs(C.togglePinChat(state.prefs, { sessionId: chat.sessionId }))
+      try {
+        host.sessions?.pin?.(chat.sessionId, false)
+      } catch {}
+    },
+    togglePinAgent: key => setPrefs(C.togglePinAgent(state.prefs, state.agents, key)),
+    stepAgent: (key, d) => setPrefs(C.stepAgent(state.prefs, state.agents, key, d)),
+    placeAgent: (key, section, before) => setPrefs(C.placeAgent(state.prefs, state.agents, key, section, before)),
+    stepSection: (id, d) => setPrefs(C.stepSection(state.prefs, id, d)),
+    placeSection: (id, before) => setPrefs(C.placeSection(state.prefs, id, before)),
+    stepPinnedChat: (id, d) => setPrefs(C.stepPinnedChat(state.prefs, id, d)),
+    placePinnedChat: (id, before) => setPrefs(C.placePinnedChat(state.prefs, id, before)),
+    setPref(name, value) {
+      const next = C.normalizePrefs({ ...state.prefs, [name]: value }, state.prefs.installedAt)
+      if (name === 'sort' && value !== 'manual') set({ edit: false })
+      setPrefs(next)
+    },
+    resetView: () => setPrefs({ ...state.prefs, show: 'all', sort: 'manual', density: 'compact', twoColumn: true }),
+    setEdit(edit) {
+      if (edit && state.prefs.sort !== 'manual') setPrefs({ ...state.prefs, sort: 'manual' })
+      set({ edit, menu: null })
+    },
+    markAllRead: () => setPrefs(C.markSeen(state.prefs, state.agents.map(a => a.key), nowSec())),
+    markAgentRead: key => setPrefs(C.markSeen(state.prefs, [key], nowSec())),
+    go(path) {
+      set({ menu: null })
+      try {
+        if (path === '/' || path === 'chats') host.revealPane?.('sessions')
+        if (path !== 'chats') host.navigate(path)
+      } catch {}
+    },
+    showAgents() {
+      set({ menu: null, view: state.selected ? state.view : 'list' })
+      try {
+        host.revealPane?.(PANE_ID)
+      } catch {}
+    },
+    refreshInbox,
+    async openInboxItem(item) {
+      set({ menu: null })
+      const agent = agentByKey(item.agentKey)
+      await openSession(agent, item.sessionId)
+      if (item.unread) {
+        try {
+          await rpc(agent.route, 'inbox.read', { session_id: item.sessionId, read: true })
+        } catch {}
+        void refreshInbox()
+      }
+    },
+    async markInboxRead() {
+      const unread = state.inbox.items.filter(i => i.unread)
+      for (const item of unread) {
+        const agent = agentByKey(item.agentKey)
+        try {
+          await rpc(agent.route, 'inbox.read', { session_id: item.sessionId, read: true })
+        } catch {}
+      }
+      void refreshInbox()
+    }
+  }
+
+  // Sidebar rail: tuck Connections / Library / Routines into the Go-To menu (opt-out in the filter menu).
+  let navDispose = null
+  let prevTuck = null
+  function syncNavPrefs() {
+    prevTuck = state.prefs.tuckNav
+    try {
+      navDispose?.()
+    } catch {}
+    navDispose = null
+    if (!state.prefs.tuckNav) return
+    try {
+      navDispose = ctx.register({ id: 'nav-prefs', area: SDK.SIDEBAR_NAV_PREFS_AREA ?? 'sidebarNav.prefs', data: { hide: [...C.TUCKED_NAV_IDS] } })
+    } catch {}
+  }
+
+  function listen(atom, fn) {
+    if (typeof atom?.listen !== 'function') return
+    const off = atom.listen(v => {
+      if (!disposed) fn(v)
+    })
+    if (typeof off === 'function') ctx.onDispose?.(off)
+  }
+
+  function start() {
+    syncNavPrefs()
+    void refreshRoster()
+    later(() => void refreshInbox(), 4000)
+    every(() => void refreshRoster(), 120000)
+    every(() => void refreshLive(), 20000)
+    every(() => void refreshInbox(), 180000)
+    every(() => state.selected && void loadSessions(state.selected), 30000)
+    listen(host?.state?.focusedStoredSessionId, id => set({ focused: id ?? null }))
+    listen(host?.state?.profile, p => {
+      set({ windowProfile: p })
+      void refreshRoster()
+    })
+    listen(host?.state?.connectionId, () => void refreshRoster())
+    if (firstRun) {
+      // Show the agent list once, the first time the plugin is turned on. After that the user's
+      // own choice of tab (agents or the classic Chats list) is left alone.
+      later(() => {
+        try {
+          if (!ctx.storage.get(FRONTED_KEY, false)) {
+            ctx.storage.set(FRONTED_KEY, true)
+            host.revealPane?.(PANE_ID)
+          }
+        } catch {}
+      }, 800)
+    }
+  }
+
+  function dispose() {
+    disposed = true
+    for (const t of timers) {
+      clearTimeout(t)
+      clearInterval(t)
+    }
+    timers.clear()
+    listeners.clear()
+    try {
+      navDispose?.()
+    } catch {}
+  }
+
+  return { ...actions, start, dispose }
+}
+
+// ── view helpers ─────────────────────────────────────────────────────────────
+
+const el = (type, props, ...children) => jsx(type, children.length ? { ...props, children: children.length === 1 ? children[0] : children } : props || {})
+const els = (type, props, children) => jsxs(type, { ...props, children })
+const cx = (...names) => names.filter(Boolean).join(' ')
+
+function Icon({ name, size = 16 }) {
+  const p = { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }
+  const paths = {
+    menu: [['path', { d: 'M2.5 4h11M2.5 8h11M2.5 12h11' }]],
+    chevron: [['path', { d: 'M4.5 6.5L8 10l3.5-3.5' }]],
+    back: [['path', { d: 'M10 3.5L5.5 8l4.5 4.5' }]],
+    bell: [['path', { d: 'M4 11.5V7.5a4 4 0 018 0v4l1 1.5H3z' }], ['path', { d: 'M6.5 14a1.6 1.6 0 003 0' }]],
+    pencil: [['path', { d: 'M3 13l.6-3L11 2.6l2.4 2.4L6 12.4z' }], ['path', { d: 'M9.5 4l2.5 2.5' }]],
+    search: [['circle', { cx: 7, cy: 7, r: 4.5 }], ['path', { d: 'M10.5 10.5L14 14' }]],
+    checks: [['path', { d: 'M1.5 8.5l3 3 6.5-7' }], ['path', { d: 'M7.5 11.5l.5.5 6.5-7.5' }]],
+    filter: [['path', { d: 'M2 3h12l-4.5 5.5V13l-3 1.5V8.5z' }]],
+    pin: [['path', { d: 'M9.5 2l4.5 4.5-2 .5-2.5 2.5.5 3-1 1-3-3L3 13.5 2.5 13l2.5-3-3-3 1-1 3 .5L8.5 4z' }]],
+    up: [['path', { d: 'M4 10l4-4 4 4' }]],
+    down: [['path', { d: 'M4 6l4 4 4-4' }]],
+    grip: [['path', { d: 'M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01', strokeWidth: 2.2 }]],
+    plus: [['path', { d: 'M8 3v10M3 8h10' }]],
+    gear: [['circle', { cx: 8, cy: 8, r: 2 }], ['path', { d: 'M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2' }]],
+    chat: [['path', { d: 'M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z' }]]
+  }
+  return jsx('svg', { ...p, children: (paths[name] || []).map(([t, a], i) => jsx(t, { ...a, key: i })) })
+}
+
+function Avatar({ agent, src, size }) {
+  const color = (() => {
+    try {
+      return SDK.profileColor?.(agent.profile) || 'var(--ui-accent)'
+    } catch {
+      return 'var(--ui-accent)'
+    }
+  })()
+  if (src) return jsx('img', { className: 'hgt-av', src, alt: '', style: { width: size, height: size } })
+  return jsx('span', { className: 'hgt-av hgt-av-text', 'aria-hidden': true, style: { width: size, height: size, color, background: `color-mix(in srgb, ${color} 18%, transparent)`, fontSize: Math.max(9, Math.round(size * 0.4)) }, children: C.initials(agent.name) })
+}
+
+function useOutside(open, onClose) {
+  const ref = useRef(null)
+  useEffect(() => {
+    if (!open) return
+    const down = e => {
+      if (ref.current && !ref.current.contains(e.target)) onClose()
+    }
+    const key = e => e.key === 'Escape' && onClose()
+    document.addEventListener('pointerdown', down, true)
+    document.addEventListener('keydown', key)
+    return () => {
+      document.removeEventListener('pointerdown', down, true)
+      document.removeEventListener('keydown', key)
+    }
+  }, [open])
+  return ref
+}
+
+function useWidth() {
+  // A callback ref, measured on attach and on every resize. The pane can mount while its zone is
+  // hidden (0 px) and be shown later, so the first measurement is never trusted alone.
+  const [w, setW] = useState(0)
+  const ro = useRef(null)
+  const ref = useCallback(node => {
+    ro.current?.disconnect()
+    ro.current = null
+    if (!node) return
+    const measure = () => setW(Math.round(node.getBoundingClientRect().width))
+    measure()
+    requestAnimationFrame(measure)
+    if (typeof ResizeObserver === 'function') {
+      ro.current = new ResizeObserver(measure)
+      ro.current.observe(node)
+    }
+  }, [])
+  useEffect(() => () => ro.current?.disconnect(), [])
+  return [ref, w]
+}
+
+// ── header: Go-To menu, bell, new chat ───────────────────────────────────────
+
+const GOTO_ITEMS = [
+  { label: 'Agents (this list)', action: 'agents' },
+  { label: 'All chats', path: 'chats' },
+  { label: 'Inbox', path: '/inbox', badge: 'inbox' },
+  { label: 'Agents page', path: '/profiles' },
+  { label: 'Connections', path: '/connections' },
+  { label: 'Hermes Market', path: '/capabilities' },
+  { label: 'Library', path: '/artifacts' },
+  { label: 'Routines', path: '/cron' },
+  { sep: true },
+  { label: 'Settings', path: '/settings' }
+]
+
+function Header({ m, s }) {
+  const gotoRef = useOutside(s.menu === 'goto', m.closeMenu)
+  const bellRef = useOutside(s.menu === 'bell', m.closeMenu)
+  const unread = s.inbox.unread
+  return els('div', { className: 'hgt-top' }, [
+    els('div', { key: 'g', className: 'hgt-rel', ref: gotoRef }, [
+      els('button', { key: 'b', type: 'button', className: 'hgt-goto', 'aria-haspopup': 'menu', 'aria-expanded': s.menu === 'goto', onClick: () => m.setMenu('goto') }, [jsx(Icon, { key: 'i', name: 'menu' }), el('span', { key: 't' }, 'Hermes Go-To'), jsx(Icon, { key: 'c', name: 'chevron', size: 12 })]),
+      s.menu === 'goto' &&
+        el('div', { key: 'm', className: 'hgt-pop hgt-pop-left', role: 'menu' },
+          GOTO_ITEMS.map((it, i) =>
+            it.sep
+              ? el('div', { key: i, className: 'hgt-sep', role: 'separator' })
+              : els('button', { key: i, type: 'button', role: 'menuitem', className: 'hgt-menuitem', onClick: () => (it.action === 'agents' ? m.showAgents() : m.go(it.path)) }, [
+                  el('span', { key: 'l' }, it.label),
+                  it.badge === 'inbox' && unread > 0 ? el('span', { key: 'b', className: 'hgt-count' }, String(unread)) : null
+                ])
+          ))
+    ]),
+    el('div', { key: 'sp', className: 'hgt-spacer' }),
+    els('div', { key: 'bell', className: 'hgt-rel', ref: bellRef }, [
+      els('button', { key: 'b', type: 'button', className: 'hgt-icon', title: 'Scheduled reports', 'aria-label': `Scheduled reports, ${unread} unread`, 'aria-haspopup': 'dialog', 'aria-expanded': s.menu === 'bell', onClick: () => { m.setMenu('bell'); if (s.menu !== 'bell') void m.refreshInbox() } }, [
+        jsx(Icon, { key: 'i', name: 'bell' }),
+        unread > 0 ? el('span', { key: 'n', className: 'hgt-badge' }, unread > 99 ? '99+' : String(unread)) : null
+      ]),
+      s.menu === 'bell' && jsx(BellPop, { key: 'p', m, s })
+    ]),
+    el('button', { key: 'new', type: 'button', className: 'hgt-icon', title: 'New chat', 'aria-label': 'New chat', onClick: () => m.newChat(s.selected) }, jsx(Icon, { name: 'pencil' }))
+  ])
+}
+
+function BellPop({ m, s }) {
+  const items = s.inbox.items.slice(0, 8)
+  return els('div', { className: 'hgt-pop hgt-pop-right hgt-bellpop', role: 'dialog', 'aria-label': 'Scheduled reports' }, [
+    els('div', { key: 'h', className: 'hgt-pophead' }, [el('b', { key: 't' }, 'Scheduled reports'), s.inbox.unread > 0 ? el('button', { key: 'r', type: 'button', className: 'hgt-link', onClick: () => m.markInboxRead() }, 'Mark all read') : null]),
+    s.inbox.status === 'loading' && !items.length ? el('div', { key: 'l', className: 'hgt-muted hgt-pad' }, 'Checking…') : null,
+    s.inbox.status !== 'loading' && !items.length ? el('div', { key: 'e', className: 'hgt-muted hgt-pad' }, 'No scheduled results yet.') : null,
+    ...items.map(it =>
+      els('button', { key: it.agentKey + it.sessionId, type: 'button', className: cx('hgt-note', it.unread && 'is-unread'), onClick: () => m.openInboxItem(it) }, [
+        el('div', { key: 't', className: 'hgt-note-t' }, it.title),
+        el('div', { key: 's', className: 'hgt-note-s' }, `${it.agentName} · ${it.running ? 'running' : C.shortAge(it.at, nowSec(), tz())}`)
+      ])
+    ),
+    el('button', { key: 'all', type: 'button', className: 'hgt-popfoot', onClick: () => m.go('/inbox') }, 'Open Inbox ›')
+  ])
+}
+
+// ── search row + filter popover ──────────────────────────────────────────────
+
+const SEG = { show: [['all', 'All'], ['new', 'New'], ['working', 'Working'], ['needs', 'Needs you']], sort: [['manual', 'My order'], ['recent', 'Recent'], ['name', 'A–Z']], density: [['compact', 'Compact'], ['comfortable', 'Comfortable'], ['detailed', 'Detailed']] }
+
+function Seg({ name, value, onPick }) {
+  return el('div', { className: 'hgt-seg', role: 'radiogroup' },
+    SEG[name].map(([v, label]) => el('button', { key: v, type: 'button', role: 'radio', 'aria-checked': value === v, className: cx(value === v && 'is-on'), onClick: () => onPick(v) }, label))
+  )
+}
+
+function SearchRow({ m, s }) {
+  const ref = useOutside(s.menu === 'filter', m.closeMenu)
+  const p = s.prefs
+  const filtered = p.show !== 'all' || p.sort !== 'manual'
+  return els('div', { className: 'hgt-searchrow hgt-rel', ref }, [
+    els('label', { key: 's', className: 'hgt-search' }, [jsx(Icon, { key: 'i', name: 'search', size: 14 }), el('input', { key: 'q', value: s.query, placeholder: 'Search agents', 'aria-label': 'Search agents', onChange: e => m.setQuery(e.target.value) })]),
+    el('button', { key: 'r', type: 'button', className: 'hgt-icon', title: 'Mark all read', 'aria-label': 'Mark all read', onClick: () => m.markAllRead() }, jsx(Icon, { name: 'checks' })),
+    els('button', { key: 'f', type: 'button', className: cx('hgt-icon', s.menu === 'filter' && 'is-open'), title: 'Filter and view', 'aria-label': 'Filter and view options', 'aria-haspopup': 'dialog', 'aria-expanded': s.menu === 'filter', onClick: () => m.setMenu('filter') }, [jsx(Icon, { key: 'i', name: 'filter' }), filtered ? el('span', { key: 'd', className: 'hgt-dot' }) : null]),
+    s.menu === 'filter' &&
+      els('div', { key: 'p', className: 'hgt-pop hgt-filterpop', role: 'dialog', 'aria-label': 'Filter and view' }, [
+        el('div', { key: 'c1', className: 'hgt-cap' }, 'Show'),
+        jsx(Seg, { key: 's1', name: 'show', value: p.show, onPick: v => m.setPref('show', v) }),
+        el('div', { key: 'c2', className: 'hgt-cap' }, 'Sort agents'),
+        jsx(Seg, { key: 's2', name: 'sort', value: p.sort, onPick: v => m.setPref('sort', v) }),
+        el('div', { key: 'c3', className: 'hgt-cap' }, 'Row density'),
+        jsx(Seg, { key: 's3', name: 'density', value: p.density, onPick: v => m.setPref('density', v) }),
+        el('div', { key: 'x', className: 'hgt-sep' }),
+        els('button', { key: 't1', type: 'button', role: 'switch', 'aria-checked': p.twoColumn, className: 'hgt-row', onClick: () => m.setPref('twoColumn', !p.twoColumn) }, [el('span', { key: 'l' }, 'Chats in their own column'), el('span', { key: 'w', className: cx('hgt-switch', p.twoColumn && 'is-on') })]),
+        els('button', { key: 't2', type: 'button', role: 'switch', 'aria-checked': p.tuckNav, className: 'hgt-row', onClick: () => m.setPref('tuckNav', !p.tuckNav) }, [el('span', { key: 'l' }, 'Move Library, Routines, Connections into Go-To'), el('span', { key: 'w', className: cx('hgt-switch', p.tuckNav && 'is-on') })]),
+        el('button', { key: 'e', type: 'button', className: 'hgt-row', onClick: () => m.setEdit(true) }, 'Reorder agents and sections…'),
+        el('div', { key: 'y', className: 'hgt-sep' }),
+        el('button', { key: 'z', type: 'button', className: 'hgt-link hgt-center', onClick: () => m.resetView() }, 'Reset view to defaults')
+      ])
+  ])
+}
+
+// ── agent list ───────────────────────────────────────────────────────────────
+
+const SECTION_NAMES = { pinnedChats: 'Pinned chats', pinnedAgents: 'Pinned agents', allAgents: 'All agents' }
+
+function Arrows({ onUp, onDown, first, last, label }) {
+  return els('span', { className: 'hgt-arrows' }, [
+    el('button', { key: 'u', type: 'button', disabled: first, 'aria-label': `Move ${label} up`, onClick: e => { e.stopPropagation(); onUp() } }, jsx(Icon, { name: 'up', size: 12 })),
+    el('button', { key: 'd', type: 'button', disabled: last, 'aria-label': `Move ${label} down`, onClick: e => { e.stopPropagation(); onDown() } }, jsx(Icon, { name: 'down', size: 12 }))
+  ])
+}
+
+function useDrag(m) {
+  const drag = useRef(null)
+  const [mark, setMark] = useState(null)
+  const start = (kind, id, section) => e => {
+    drag.current = { kind, id, section }
+    try {
+      e.dataTransfer.effectAllowed = 'move'
+      e.dataTransfer.setData('text/plain', id)
+    } catch {}
+  }
+  const after = e => {
+    const r = e.currentTarget.getBoundingClientRect()
+    return e.clientY > r.top + r.height / 2
+  }
+  const over = (kind, id, section) => e => {
+    const d = drag.current
+    if (!d) return
+    const ok = d.kind === kind || (d.kind === 'agent' && kind === 'agentSection')
+    if (!ok) return
+    e.preventDefault()
+    e.stopPropagation()
+    setMark({ kind, id, section, after: kind === 'agentSection' ? true : after(e) })
+  }
+  const drop = (kind, id, section, nextId) => e => {
+    const d = drag.current
+    if (!d) return
+    e.preventDefault()
+    e.stopPropagation()
+    const isAfter = kind === 'agentSection' ? true : after(e)
+    const before = isAfter ? nextId : id
+    if (d.kind === 'section' && kind === 'section' && d.id !== id) m.placeSection(d.id, before)
+    else if (d.kind === 'pinnedChat' && kind === 'pinnedChat' && d.id !== id) m.placePinnedChat(d.id, before)
+    else if (d.kind === 'agent' && (kind === 'agent' || kind === 'agentSection') && d.id !== id) m.placeAgent(d.id, section, kind === 'agentSection' ? null : before)
+    drag.current = null
+    setMark(null)
+  }
+  const end = () => {
+    drag.current = null
+    setMark(null)
+  }
+  const markOf = (kind, id) => (mark && mark.kind === kind && mark.id === id ? (mark.after ? 'after' : 'before') : null)
+  return { start, over, drop, end, markOf }
+}
+
+function AgentRow({ m, s, agent, section, index, count, dnd, nextId }) {
+  const p = s.prefs
+  const live = s.live[agent.key]
+  const fresh = C.isNew(agent, p)
+  const selected = s.selected === agent.key
+  const size = p.density === 'compact' ? 22 : p.density === 'comfortable' ? 30 : 34
+  const age = C.shortAge(agent.lastActive, nowSec(), tz())
+  const hint = [agent.name, agent.lastPreview, age].filter(Boolean).join(' · ')
+  return els('div', {
+    className: cx('hgt-agentwrap', dnd.markOf('agent', agent.key) && `drop-${dnd.markOf('agent', agent.key)}`),
+    draggable: s.edit || p.sort === 'manual',
+    onDragStart: dnd.start('agent', agent.key, section),
+    onDragOver: dnd.over('agent', agent.key, section),
+    onDrop: dnd.drop('agent', agent.key, section, nextId),
+    onDragEnd: dnd.end
+  }, [
+    els('button', {
+      key: 'b', type: 'button', className: cx('hgt-agent', selected && 'is-selected'), title: hint, 'aria-current': selected ? 'true' : undefined,
+      onClick: () => !s.edit && m.selectAgent(agent.key, s.wide),
+      onKeyDown: e => {
+        if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+          e.preventDefault()
+          m.stepAgent(agent.key, e.key === 'ArrowUp' ? -1 : 1)
+        }
+      },
+      onContextMenu: e => {
+        e.preventDefault()
+        m.togglePinAgent(agent.key)
+      }
+    }, [
+      s.edit ? el('span', { key: 'g', className: 'hgt-grip' }, jsx(Icon, { name: 'grip', size: 12 })) : null,
+      jsx(Avatar, { key: 'a', agent, src: s.avatars[agent.key], size }),
+      els('span', { key: 'm', className: 'hgt-meta' }, [
+        el('span', { key: 'n', className: 'hgt-name' }, agent.name),
+        p.density === 'detailed' && (agent.lastPreview || agent.description) ? el('span', { key: 'p', className: 'hgt-sub' }, agent.lastPreview || agent.description) : null
+      ]),
+      s.edit
+        ? null
+        : els('span', { key: 'r', className: 'hgt-right' }, [
+            live === 'working' ? el('span', { key: 'w', className: 'hgt-spin', title: 'Working', 'aria-label': 'Working' }) : null,
+            live === 'needs' ? el('span', { key: 'n', className: 'hgt-needs', title: 'Needs you', 'aria-label': 'Needs you' }, '!') : null,
+            p.density !== 'compact' && age ? el('span', { key: 't', className: 'hgt-age' }, age) : null,
+            fresh ? el('span', { key: 'f', className: 'hgt-new', title: 'New activity', 'aria-label': 'New activity' }) : null
+          ])
+    ]),
+    s.edit ? jsx(Arrows, { key: 'x', label: agent.name, first: index === 0, last: index === count - 1, onUp: () => m.stepAgent(agent.key, -1), onDown: () => m.stepAgent(agent.key, 1) }) : null
+  ])
+}
+
+function PinnedChatRow({ m, s, chat, index, count, dnd, nextId }) {
+  const agent = s.agents.find(a => a.key === chat.agentKey)
+  if (!agent) return null
+  const on = s.focused === chat.sessionId
+  return els('div', {
+    className: cx('hgt-agentwrap', dnd.markOf('pinnedChat', chat.sessionId) && `drop-${dnd.markOf('pinnedChat', chat.sessionId)}`),
+    draggable: true,
+    onDragStart: dnd.start('pinnedChat', chat.sessionId),
+    onDragOver: dnd.over('pinnedChat', chat.sessionId),
+    onDrop: dnd.drop('pinnedChat', chat.sessionId, null, nextId),
+    onDragEnd: dnd.end
+  }, [
+    els('button', { key: 'b', type: 'button', className: cx('hgt-agent hgt-pchat', on && 'is-selected'), title: `${chat.title} · ${agent.name}`, onClick: () => !s.edit && m.openPinned(chat) }, [
+      s.edit ? el('span', { key: 'g', className: 'hgt-grip' }, jsx(Icon, { name: 'grip', size: 12 })) : null,
+      jsx(Avatar, { key: 'a', agent, src: s.avatars[agent.key], size: 20 }),
+      els('span', { key: 'm', className: 'hgt-meta' }, [el('span', { key: 't', className: 'hgt-name hgt-normal' }, chat.title || 'Untitled chat'), s.prefs.density === 'compact' ? null : el('span', { key: 's', className: 'hgt-sub' }, agent.name)])
+    ]),
+    s.edit
+      ? jsx(Arrows, { key: 'x', label: chat.title, first: index === 0, last: index === count - 1, onUp: () => m.stepPinnedChat(chat.sessionId, -1), onDown: () => m.stepPinnedChat(chat.sessionId, 1) })
+      : el('button', { key: 'u', type: 'button', className: 'hgt-pinbtn is-on', title: 'Unpin', 'aria-label': `Unpin ${chat.title}`, onClick: () => m.unpinChat(chat) }, jsx(Icon, { name: 'pin', size: 13 }))
+  ])
+}
+
+function AgentList({ m, s }) {
+  const dnd = useDrag(m)
+  const p = s.prefs
+  const { pinned, rest } = C.arrangeAgents(s.agents, p)
+  const opts = { query: s.query, show: p.show, sort: p.sort, status: s.live, prefs: p }
+  const lists = { pinnedAgents: C.viewAgents(pinned, opts), allAgents: C.viewAgents(rest, opts) }
+  const q = s.query.trim().toLowerCase()
+  const pinnedChats = p.pinnedChats.filter(c => s.agents.some(a => a.key === c.agentKey) && (!q || c.title.toLowerCase().includes(q)))
+  const counts = { pinnedChats: pinnedChats.length, pinnedAgents: lists.pinnedAgents.length, allAgents: lists.allAgents.length }
+  if (s.roster.status === 'loading' && !s.agents.length) return el('div', { className: 'hgt-muted hgt-pad' }, 'Loading agents…')
+  if (s.roster.status === 'error' && !s.agents.length)
+    return els('div', { className: 'hgt-pad' }, [el('div', { key: 'e', className: 'hgt-muted' }, s.roster.error || 'Could not load agents.'), el('button', { key: 'r', type: 'button', className: 'hgt-link', onClick: () => m.refreshRoster() }, 'Try again')])
+  const filterNote = !s.edit && (p.show !== 'all' || p.sort !== 'manual')
+    ? el('div', { className: 'hgt-note-line' }, [p.show !== 'all' ? `Showing: ${SEG.show.find(x => x[0] === p.show)[1]}` : '', p.sort !== 'manual' ? `Sorted: ${SEG.sort.find(x => x[0] === p.sort)[1]}` : ''].filter(Boolean).join(' · '))
+    : null
+  const sections = p.sectionOrder.map((id, si) => {
+    if (!counts[id] && !(s.edit && id === 'pinnedAgents')) return null
+    const head = els('div', {
+      key: 'h',
+      className: cx('hgt-sechead', dnd.markOf('section', id) && `drop-${dnd.markOf('section', id)}`),
+      draggable: s.edit,
+      onDragStart: dnd.start('section', id),
+      onDragOver: dnd.over('section', id),
+      onDrop: dnd.drop('section', id, null, p.sectionOrder[si + 1] ?? null),
+      onDragEnd: dnd.end
+    }, [
+      s.edit ? el('span', { key: 'g', className: 'hgt-grip' }, jsx(Icon, { name: 'grip', size: 12 })) : null,
+      id === 'pinnedChats'
+        ? els('button', { key: 't', type: 'button', className: 'hgt-captoggle', 'aria-expanded': p.pinnedChatsOpen, onClick: () => m.setPref('pinnedChatsOpen', !p.pinnedChatsOpen) }, [el('span', { key: 'c', className: cx('hgt-caret', !p.pinnedChatsOpen && 'is-closed') }, jsx(Icon, { name: 'chevron', size: 11 })), `${SECTION_NAMES[id]} · ${counts[id]}`])
+        : el('span', { key: 't', className: 'hgt-capt' }, `${SECTION_NAMES[id]} · ${counts[id]}`),
+      s.edit ? jsx(Arrows, { key: 'x', label: SECTION_NAMES[id], first: si === 0, last: si === p.sectionOrder.length - 1, onUp: () => m.stepSection(id, -1), onDown: () => m.stepSection(id, 1) }) : null
+    ])
+    let body = null
+    if (id === 'pinnedChats') {
+      body = p.pinnedChatsOpen ? pinnedChats.map((chat, i) => jsx(PinnedChatRow, { key: chat.sessionId, m, s, chat, index: i, count: pinnedChats.length, dnd, nextId: pinnedChats[i + 1]?.sessionId ?? null })) : null
+    } else {
+      const list = lists[id]
+      body = list.length
+        ? list.map((agent, i) => jsx(AgentRow, { key: agent.key, m, s, agent, section: id, index: i, count: list.length, dnd, nextId: list[i + 1]?.key ?? null }))
+        : s.edit && id === 'pinnedAgents'
+          ? el('div', { className: 'hgt-drophint', onDragOver: dnd.over('agentSection', id, id), onDrop: dnd.drop('agentSection', id, id, null) }, 'Drag an agent here to pin it')
+          : null
+    }
+    return els('section', { key: id, className: 'hgt-section', 'aria-label': SECTION_NAMES[id], onDragOver: id !== 'pinnedChats' ? dnd.over('agentSection', id, id) : undefined, onDrop: id !== 'pinnedChats' ? dnd.drop('agentSection', id, id, null) : undefined }, [head, el(Fragment, { key: 'b' }, body)])
+  })
+  const nothing = !counts.pinnedChats && !counts.pinnedAgents && !counts.allAgents
+  return els('div', { className: 'hgt-scroll' }, [
+    s.edit ? els('div', { key: 'e', className: 'hgt-editbar' }, [el('span', { key: 't' }, 'Drag rows and sections, or use the arrows. Right-click an agent to pin it.'), el('button', { key: 'd', type: 'button', onClick: () => m.setEdit(false) }, 'Done')]) : null,
+    filterNote ? el(Fragment, { key: 'n' }, filterNote) : null,
+    ...sections,
+    nothing && !s.edit ? el('div', { key: 'none', className: 'hgt-muted hgt-pad' }, q || p.show !== 'all' ? 'No agents match.' : 'No agents yet.') : null
+  ])
+}
+
+// ── one agent: bot card + chats ──────────────────────────────────────────────
+
+function ChatRow({ m, s, agent, row }) {
+  const pinned = s.prefs.pinnedChats.some(c => c.sessionId === row.id)
+  const on = s.focused === row.id
+  const live = s.sessionLive[agent.key]?.[row.id]
+  const Dot = SDK.SessionStatusDot
+  return els('div', { className: 'hgt-chatwrap' }, [
+    els('button', { key: 'b', type: 'button', className: cx('hgt-chat', on && 'is-selected'), onClick: () => m.openChat(agent.key, row.id), title: row.title }, [
+      Dot ? el('span', { key: 'd', className: 'hgt-chatdot' }, jsx(Dot, { storedSessionId: row.id })) : null,
+      els('span', { key: 'm', className: 'hgt-meta' }, [
+        el('span', { key: 't', className: 'hgt-name hgt-normal' }, row.title),
+        el('span', { key: 's', className: 'hgt-sub' }, [live === 'needs' ? 'Needs you' : live === 'working' ? 'Working…' : row.messages != null ? `${row.messages} messages` : '', C.shortAge(row.startedAt, nowSec(), tz())].filter(Boolean).join(' · '))
+      ])
+    ]),
+    el('button', { key: 'p', type: 'button', className: cx('hgt-pinbtn', pinned && 'is-on'), title: pinned ? 'Unpin' : 'Pin', 'aria-label': `${pinned ? 'Unpin' : 'Pin'} ${row.title}`, 'aria-pressed': pinned, onClick: () => m.togglePinChat(agent.key, row) }, jsx(Icon, { name: 'pin', size: 13 }))
+  ])
+}
+
+function AgentColumn({ m, s, column }) {
+  const agent = s.agents.find(a => a.key === s.selected)
+  if (!agent) return el('div', { className: 'hgt-muted hgt-pad' }, 'Pick an agent to see its chats.')
+  const data = s.sessions[agent.key] || { status: 'loading', rows: [] }
+  const q = s.chatQuery.trim().toLowerCase()
+  const rows = data.rows.filter(r => !q || r.title.toLowerCase().includes(q))
+  const pinnedIds = new Set(s.prefs.pinnedChats.map(c => c.sessionId))
+  const pinnedRows = rows.filter(r => pinnedIds.has(r.id))
+  const groups = C.groupChats(rows.filter(r => !pinnedIds.has(r.id)), nowSec(), tz())
+  const onBot = agent.canonicalId && s.focused === agent.canonicalId
+  const live = s.live[agent.key]
+  return els('div', { className: 'hgt-scroll' }, [
+    column ? null : els('button', { key: 'back', type: 'button', className: 'hgt-back', onClick: () => m.back() }, [jsx(Icon, { key: 'i', name: 'back', size: 14 }), 'All agents']),
+    els('div', { key: 'cs', className: 'hgt-searchrow' }, [
+      els('label', { key: 's', className: 'hgt-search' }, [jsx(Icon, { key: 'i', name: 'search', size: 14 }), el('input', { key: 'q', value: s.chatQuery, placeholder: `Search ${agent.name}’s chats`, 'aria-label': `Search ${agent.name}’s chats`, onChange: e => m.setChatQuery(e.target.value) })]),
+      el('button', { key: 'r', type: 'button', className: 'hgt-icon', title: `Mark ${agent.name} read`, 'aria-label': `Mark ${agent.name} read`, onClick: () => m.markAgentRead(agent.key) }, jsx(Icon, { name: 'checks' }))
+    ]),
+    els('div', { key: 'card', className: cx('hgt-card', onBot && 'is-on'), role: 'button', tabIndex: 0, onClick: () => m.openBot(agent.key), onKeyDown: e => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), m.openBot(agent.key)) }, [
+      els('div', { key: 'r', className: 'hgt-cardrow' }, [
+        jsx(Avatar, { key: 'a', agent, src: s.avatars[agent.key], size: 44 }),
+        els('div', { key: 'm', className: 'hgt-meta' }, [
+          el('div', { key: 'n', className: 'hgt-cardname' }, agent.name),
+          el('div', { key: 'x', className: 'hgt-sub' }, [live === 'needs' ? 'Needs you' : live === 'working' ? 'Working' : null, agent.model || null, agent.profile !== agent.name ? agent.profile : null].filter(Boolean).join(' · '))
+        ])
+      ]),
+      agent.description ? el('div', { key: 'd', className: 'hgt-carddesc' }, agent.description) : null,
+      els('div', { key: 'c', className: 'hgt-cta' }, [el('span', { key: 't' }, agent.canonicalId ? (onBot ? `● Talking to ${agent.name}` : `Talk to ${agent.name}`) : `Start a chat with ${agent.name}`), el('span', { key: 'a' }, '›')])
+    ]),
+    els('div', { key: 'act', className: 'hgt-actions' }, [
+      els('button', { key: 'n', type: 'button', className: 'hgt-btn', onClick: () => m.newChat(agent.key) }, [jsx(Icon, { key: 'i', name: 'plus', size: 13 }), 'New chat']),
+      els('button', { key: 's', type: 'button', className: 'hgt-btn', onClick: () => m.agentSettings(agent.key) }, [jsx(Icon, { key: 'i', name: 'gear', size: 13 }), 'Settings'])
+    ]),
+    data.status === 'loading' && !data.rows.length ? el('div', { key: 'l', className: 'hgt-muted hgt-pad' }, 'Loading chats…') : null,
+    data.status === 'error' && !data.rows.length ? els('div', { key: 'e', className: 'hgt-pad' }, [el('div', { key: 'm', className: 'hgt-muted' }, data.error), el('button', { key: 'r', type: 'button', className: 'hgt-link', onClick: () => m.reloadChats(agent.key) }, 'Try again')]) : null,
+    data.status === 'ready' && !rows.length ? el('div', { key: 'n', className: 'hgt-muted hgt-pad' }, q ? 'No chats match.' : 'No other chats yet.') : null,
+    pinnedRows.length ? els('section', { key: 'pin', className: 'hgt-section' }, [el('div', { key: 'h', className: 'hgt-sechead' }, el('span', { className: 'hgt-capt' }, 'Pinned')), ...pinnedRows.map(r => jsx(ChatRow, { key: r.id, m, s, agent, row: r }))]) : null,
+    ...groups.map(g => els('section', { key: g.label, className: 'hgt-section' }, [el('div', { key: 'h', className: 'hgt-sechead' }, el('span', { className: 'hgt-capt' }, g.label)), ...g.rows.map(r => jsx(ChatRow, { key: r.id, m, s, agent, row: r }))]))
+  ])
+}
+
+// ── root ─────────────────────────────────────────────────────────────────────
+
+function Root({ m }) {
+  const s0 = useSyncExternalStore(m.subscribe, m.getSnapshot, m.getSnapshot)
+  const [ref, width] = useWidth()
+  const wide = s0.prefs.twoColumn && width >= TWO_COLUMN_MIN
+  const s = { ...s0, wide }
+  const densityClass = `hgt-d-${s.prefs.density}`
+  let body
+  if (wide && s.selected) {
+    body = els('div', { className: 'hgt-cols' }, [
+      el('div', { key: 'l', className: 'hgt-col hgt-col-list' }, jsx(AgentList, { m, s })),
+      el('div', { key: 'r', className: 'hgt-col hgt-col-agent' }, jsx(AgentColumn, { m, s, column: true }))
+    ])
+  } else if (!wide && s.view === 'agent' && s.selected) {
+    body = el('div', { className: 'hgt-slide' }, jsx(AgentColumn, { m, s, column: false }))
+  } else {
+    body = jsx(AgentList, { m, s })
+  }
+  return els('div', { ref, className: cx('hgt-root', densityClass, s.edit && 'is-editing'), 'data-hgt-width': width }, [
+    el('style', { key: 'css' }, CSS),
+    jsx(Header, { key: 'h', m, s }),
+    !wide && s.view === 'agent' && s.selected ? null : jsx(SearchRow, { key: 's', m, s }),
+    el(Fragment, { key: 'b' }, body)
+  ])
+}
+
+const CSS = `
+.hgt-root{display:flex;flex-direction:column;height:100%;min-height:0;font-size:13px;color:var(--ui-text-primary);position:relative}
+.hgt-root button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+.hgt-root button:focus-visible,.hgt-root [role=button]:focus-visible{outline:2px solid var(--ui-accent);outline-offset:-2px;border-radius:6px}
+.hgt-rel{position:relative}
+.hgt-top{display:flex;align-items:center;gap:4px;padding:10px 10px 8px}
+.hgt-spacer{flex:1}
+.hgt-goto{display:flex;align-items:center;gap:7px;white-space:nowrap;padding:5px 9px;border-radius:8px;border:1px solid var(--ui-stroke-secondary);font-weight:600}
+.hgt-goto:hover,.hgt-goto[aria-expanded=true]{border-color:var(--ui-accent)}
+.hgt-icon{position:relative;display:grid;place-items:center;width:28px;height:28px;flex:none;border-radius:7px;color:var(--ui-text-secondary)}
+.hgt-icon:hover,.hgt-icon.is-open{background:var(--ui-control-hover-background,var(--ui-row-hover-background));color:var(--ui-text-primary)}
+.hgt-badge{position:absolute;top:0;right:-2px;min-width:15px;height:15px;padding:0 4px;border-radius:8px;background:var(--ui-red,#e5484d);color:#fff;font-size:9.5px;font-weight:700;line-height:15px;text-align:center}
+.hgt-dot{position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;background:var(--ui-accent)}
+.hgt-pop{position:absolute;top:calc(100% + 6px);z-index:40;min-width:230px;padding:6px;border-radius:12px;border:1px solid var(--ui-stroke-secondary);background:var(--ui-bg-elevated,var(--ui-bg-card,Canvas));box-shadow:0 12px 36px rgb(0 0 0 / .28)}
+.hgt-pop-left{left:0}
+.hgt-pop-right{right:0}
+.hgt-menuitem{display:flex;align-items:center;width:100%;text-align:left;padding:7px 9px;border-radius:7px}
+.hgt-menuitem:hover{background:var(--ui-row-hover-background)}
+.hgt-count{margin-left:auto;min-width:18px;padding:0 6px;border-radius:9px;background:var(--ui-accent);color:#fff;font-size:11px;text-align:center}
+.hgt-sep{height:1px;margin:6px 4px;background:var(--ui-stroke-tertiary,var(--ui-stroke-secondary))}
+.hgt-bellpop{width:280px}
+.hgt-pophead{display:flex;align-items:center;padding:4px 6px 8px}
+.hgt-note{display:block;width:100%;text-align:left;padding:7px 22px 7px 8px;border-radius:7px;position:relative}
+.hgt-note:hover{background:var(--ui-row-hover-background)}
+.hgt-note.is-unread::after{content:'';position:absolute;right:9px;top:13px;width:7px;height:7px;border-radius:50%;background:var(--ui-accent)}
+.hgt-note-t{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hgt-note-s{font-size:11.5px;color:var(--ui-text-tertiary)}
+.hgt-popfoot{display:block;width:100%;margin-top:4px;padding:8px;border-top:1px solid var(--ui-stroke-tertiary,var(--ui-stroke-secondary));color:var(--ui-accent);text-align:center}
+.hgt-link{color:var(--ui-accent);font-size:12px;margin-left:auto}
+.hgt-center{display:block;width:100%;text-align:center;padding:5px}
+.hgt-searchrow{display:flex;align-items:center;gap:4px;padding:0 10px 8px}
+.hgt-search{flex:1;min-width:0;display:flex;align-items:center;gap:7px;padding:5px 9px;border-radius:8px;border:1px solid var(--ui-stroke-tertiary,var(--ui-stroke-secondary));color:var(--ui-text-tertiary)}
+.hgt-search:focus-within{border-color:var(--ui-accent)}
+.hgt-search input{flex:1;min-width:0;width:100%;border:0;outline:0;background:none;color:var(--ui-text-primary);font:inherit}
+.hgt-filterpop{left:10px;right:10px;top:calc(100% - 2px)}
+.hgt-cap{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--ui-text-tertiary);margin:8px 2px 5px}
+.hgt-seg{display:flex;gap:2px;padding:2px;border-radius:8px;border:1px solid var(--ui-stroke-tertiary,var(--ui-stroke-secondary))}
+.hgt-seg button{flex:1;padding:4px 3px;border-radius:6px;font-size:11.5px;color:var(--ui-text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hgt-seg button:hover{background:var(--ui-row-hover-background)}
+.hgt-seg button.is-on{background:var(--ui-accent);color:#fff}
+.hgt-row{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;text-align:left;padding:7px 5px;border-radius:7px}
+.hgt-row:hover{background:var(--ui-row-hover-background)}
+.hgt-switch{flex:none;width:28px;height:16px;border-radius:8px;background:var(--ui-stroke-secondary);position:relative}
+.hgt-switch::after{content:'';position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;transition:left .15s}
+.hgt-switch.is-on{background:var(--ui-accent)}
+.hgt-switch.is-on::after{left:14px}
+.hgt-scroll{flex:1;min-height:0;overflow-y:auto;padding:0 6px 40px}
+.hgt-cols{flex:1;min-height:0;display:flex;border-top:1px solid var(--ui-stroke-tertiary,transparent)}
+.hgt-col{display:flex;flex-direction:column;min-height:0;min-width:0}
+.hgt-col-list{flex:0 0 44%;border-right:1px solid var(--ui-stroke-tertiary,var(--ui-stroke-secondary))}
+.hgt-col-agent{flex:1}
+.hgt-col-agent .hgt-scroll{padding-top:8px}
+.hgt-slide{flex:1;min-height:0;display:flex;flex-direction:column;animation:hgt-in .16s ease-out}
+@keyframes hgt-in{from{transform:translateX(14px);opacity:.4}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.hgt-slide{animation:none}}
+.hgt-section{margin-bottom:2px}
+.hgt-sechead{display:flex;align-items:center;gap:6px;padding:9px 6px 3px;font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--ui-text-tertiary)}
+.hgt-capt{flex:1}
+.hgt-captoggle{flex:1;display:flex;align-items:center;gap:5px;text-transform:uppercase;letter-spacing:.06em}
+.hgt-caret{display:inline-flex;transition:transform .12s}
+.hgt-caret.is-closed{transform:rotate(-90deg)}
+.hgt-agentwrap{position:relative;display:flex;align-items:center}
+.hgt-agentwrap.drop-before{box-shadow:inset 0 2px 0 var(--ui-accent)}
+.hgt-agentwrap.drop-after{box-shadow:inset 0 -2px 0 var(--ui-accent)}
+.hgt-sechead.drop-before{box-shadow:inset 0 2px 0 var(--ui-accent)}
+.hgt-sechead.drop-after{box-shadow:inset 0 -2px 0 var(--ui-accent)}
+.hgt-agent{flex:1;min-width:0;display:flex;align-items:center;gap:9px;text-align:left;border-radius:8px;padding:6px 7px}
+.hgt-d-compact .hgt-agent{padding:4px 7px;gap:8px}
+.hgt-d-detailed .hgt-agent{padding:7px 7px}
+.hgt-agent:hover{background:var(--ui-row-hover-background)}
+.hgt-agent.is-selected{background:var(--ui-row-active-background,var(--ui-selection-background))}
+.hgt-av{flex:none;border-radius:28%;object-fit:cover}
+.hgt-av-text{display:grid;place-items:center;font-weight:700;letter-spacing:.02em}
+.hgt-meta{flex:1;min-width:0;display:flex;flex-direction:column}
+.hgt-name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hgt-d-compact .hgt-name{font-weight:500}
+.hgt-d-comfortable .hgt-name{font-size:13.5px}
+.hgt-normal{font-weight:500}
+.hgt-sub{font-size:11.5px;color:var(--ui-text-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hgt-right{display:flex;align-items:center;gap:6px;flex:none;color:var(--ui-text-tertiary);font-size:11px}
+.hgt-new{width:7px;height:7px;border-radius:50%;background:var(--ui-accent)}
+.hgt-needs{min-width:14px;height:14px;padding:0 3px;border-radius:7px;background:var(--ui-status-warning,var(--ui-yellow,#e2a400));color:#111;font-size:10px;font-weight:800;line-height:14px;text-align:center}
+.hgt-spin{width:11px;height:11px;border-radius:50%;border:2px solid var(--ui-accent);border-top-color:transparent;animation:hgt-spin 1s linear infinite}
+@keyframes hgt-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.hgt-spin{animation:none;border-top-color:var(--ui-accent)}}
+.hgt-grip{display:grid;place-items:center;color:var(--ui-text-tertiary);cursor:grab}
+.hgt-arrows{display:flex;gap:2px;flex:none;margin-left:2px}
+.hgt-arrows button{display:grid;place-items:center;width:22px;height:22px;border-radius:5px;color:var(--ui-text-secondary)}
+.hgt-arrows button:hover:not([disabled]){background:var(--ui-accent);color:#fff}
+.hgt-arrows button[disabled]{opacity:.25;cursor:default}
+.hgt-editbar{display:flex;align-items:center;gap:8px;margin:0 4px 6px;padding:7px 9px;border-radius:8px;background:color-mix(in srgb,var(--ui-accent) 14%,transparent);font-size:11.5px}
+.hgt-editbar button{margin-left:auto;flex:none;padding:3px 10px;border-radius:6px;background:var(--ui-accent);color:#fff;font-weight:600}
+.hgt-drophint{margin:4px 6px 8px;padding:10px;border:1px dashed var(--ui-stroke-secondary);border-radius:8px;color:var(--ui-text-tertiary);font-size:12px;text-align:center}
+.hgt-note-line{margin:2px 8px 4px;font-size:11.5px;color:var(--ui-accent)}
+.hgt-pinbtn{display:grid;place-items:center;flex:none;width:24px;height:24px;margin-right:2px;border-radius:6px;color:var(--ui-text-tertiary);opacity:0}
+.hgt-agentwrap:hover .hgt-pinbtn,.hgt-chatwrap:hover .hgt-pinbtn,.hgt-pinbtn:focus-visible,.hgt-pinbtn.is-on{opacity:1}
+.hgt-pinbtn.is-on{color:var(--ui-accent)}
+.hgt-pinbtn:hover{background:var(--ui-row-hover-background);color:var(--ui-text-primary)}
+.hgt-back{display:flex;align-items:center;gap:4px;margin:0 4px 6px;padding:3px 4px;color:var(--ui-accent);font-weight:500}
+.hgt-card{margin:2px 4px 8px;padding:12px;border-radius:12px;border:1px solid var(--ui-stroke-tertiary,var(--ui-stroke-secondary));cursor:pointer;overflow:hidden}
+.hgt-card:hover{border-color:var(--ui-accent)}
+.hgt-card.is-on{border-color:var(--ui-accent);background:color-mix(in srgb,var(--ui-accent) 8%,transparent)}
+.hgt-cardrow{display:flex;align-items:center;gap:11px}
+.hgt-cardname{font-size:15px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hgt-carddesc{margin-top:8px;font-size:12px;color:var(--ui-text-secondary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.hgt-cta{display:flex;justify-content:space-between;align-items:center;margin-top:10px;padding:7px 10px;border-radius:8px;background:var(--ui-accent);color:#fff;font-weight:600}
+.hgt-card.is-on .hgt-cta{background:color-mix(in srgb,var(--ui-accent) 22%,transparent);color:var(--ui-text-primary)}
+.hgt-actions{display:flex;gap:6px;margin:0 4px 6px}
+.hgt-btn{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:6px 8px;border-radius:8px;border:1px solid var(--ui-stroke-secondary)}
+.hgt-btn:hover{background:var(--ui-row-hover-background)}
+.hgt-chatwrap{position:relative;display:flex;align-items:center}
+.hgt-chat{flex:1;min-width:0;display:flex;align-items:center;gap:7px;text-align:left;padding:6px 7px;border-radius:8px}
+.hgt-chat:hover{background:var(--ui-row-hover-background)}
+.hgt-chat.is-selected{background:var(--ui-row-active-background,var(--ui-selection-background))}
+.hgt-chatdot{display:grid;place-items:center;width:10px;flex:none}
+.hgt-muted{color:var(--ui-text-tertiary)}
+.hgt-pad{padding:10px 12px}
+`
+
+export default {
+  id: PLUGIN_ID,
+  name: 'Hermes Go-To',
+  description: 'An agent-first sidebar: your agents, each agent’s bot chat and chats, pinned chats, and a Go-To menu.',
+  version: '0.1.0',
+  defaultEnabled: false,
+  register(ctx) {
+    const model = createModel(ctx)
+    ctx.onDispose?.(() => model.dispose())
+    ctx.register({
+      id: 'agents',
+      area: 'panes',
+      title: 'Agents',
+      data: { placement: 'left', width: '320px', collapsible: true, tabTitle: () => 'Agents', tabTitleText: () => 'Agents', dock: { pane: 'sessions', pos: 'center', enforce: true } },
+      render: () => jsx(Root, { m: model })
+    })
+    const palette = SDK.PALETTE_AREA
+    if (palette) {
+      ctx.register({ id: 'show-agents', area: palette, data: { id: 'hermes-goto.show-agents', label: 'Go-To: Show agent sidebar', keywords: ['agents', 'sidebar', 'go-to'], run: () => model.showAgents() } })
+      ctx.register({ id: 'show-chats', area: palette, data: { id: 'hermes-goto.show-chats', label: 'Go-To: Show classic Chats list', keywords: ['chats', 'sessions', 'classic'], run: () => model.go('chats') } })
+    }
+    model.start()
+  }
+}

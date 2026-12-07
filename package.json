@@ -1,0 +1,14 @@
+{
+  "name": "hermes-goto",
+  "version": "0.1.0",
+  "description": "Agent-first sidebar plugin for Hermes Agent Desktop",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "build": "node scripts/build.mjs",
+    "check": "node scripts/build.mjs && node --check desktop/plugin.js && git diff --exit-code desktop/plugin.js"
+  },
+  "engines": { "node": ">=20" }
+}
