@@ -1,4 +1,4 @@
-// Hermes Go-To — pure model. No host, no React, no I/O: everything here is unit-tested in Node.
+// Agent Deck — pure model. No host, no React, no I/O: everything here is unit-tested in Node.
 // The desktop build (scripts/build.mjs) inlines this file into desktop/plugin.js.
 
 export const PREFS_KEY = 'prefs.v1'

@@ -1,7 +1,7 @@
 {
   "name": "hermes-goto",
-  "version": "0.1.0",
-  "description": "Agent-first sidebar plugin for Hermes Agent Desktop",
+  "version": "0.2.0",
+  "description": "Agent Deck, by Atlas Omnia: an agent-first sidebar plugin for Hermes Agent Desktop",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",

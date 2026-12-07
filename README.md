@@ -1,13 +1,14 @@
-# Hermes Go-To
+# Agent Deck, by Atlas Omnia
 
-An agent-first sidebar for [Hermes Agent](https://github.com/NousResearch/hermes-agent) Desktop.
+An agent-first sidebar plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) Desktop.
+An independent community plugin, not made by Nous Research.
 
 Three columns: **your agents**, then the selected agent's **bot chat** with **all of its chats**,
 then the conversation. Hermes's own places (All chats, Inbox, Connections, Hermes Market, Library,
 Routines, Settings) live in one **Go-To** menu, and plugins live in an **Apps** menu beside it,
 so the sidebar stays usable in landscape and on small windows.
 
-![Hermes Go-To: agents, the selected agent's chats, and the conversation](docs/images/overview-light.png)
+![Agent Deck: agents, the selected agent's chats, and the conversation](docs/images/overview-light.png)
 
 <sub>Screenshots show made-up sample agents. They are the real plugin rendered by `npm run demo`.</sub>
 
@@ -80,6 +81,9 @@ keeps its own view settings (agent order, pinned agents, filters), and signing i
 again can reset them. Pinned chats come from Hermes, so they are never lost.
 
 To remove it, turn it off in Capabilities > Plugins, or delete the folder.
+
+Agent Deck was first published as "Hermes Go-To". Its plugin id, folder name (`hermes-goto`) and
+saved settings are unchanged, so an existing install keeps working.
 
 ## What it reads and stores
 

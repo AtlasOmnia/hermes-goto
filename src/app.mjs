@@ -1,4 +1,4 @@
-// Hermes Go-To — desktop half: data adapter, React views, registration.
+// Agent Deck, by Atlas Omnia — desktop half: data adapter, React views, registration.
 // Imports are limited to what the desktop plugin loader allows: the SDK, React and the JSX runtime.
 // scripts/build.mjs inlines ./core.mjs and writes desktop/plugin.js (the file the app loads).
 import * as SDK from '@hermes/plugin-sdk'
@@ -605,7 +605,7 @@ function Header({ m, s }) {
   const unread = s.inbox.unread
   return els('div', { ref: headRef, className: cx('hgt-top', tucked && 'is-tucked'), style: pad ? { paddingLeft: pad } : undefined }, [
     els('div', { key: 'g', className: 'hgt-rel', ref: gotoRef }, [
-      els('button', { key: 'b', type: 'button', className: 'hgt-goto', 'aria-haspopup': 'menu', 'aria-expanded': s.menu === 'goto', onClick: () => m.setMenu('goto') }, [el('span', { key: 't', className: 'hgt-gotolabel' }, 'Hermes Go-To'), jsx(Icon, { key: 'c', name: 'chevron', size: 12 })]),
+      els('button', { key: 'b', type: 'button', className: 'hgt-goto', 'aria-haspopup': 'menu', 'aria-expanded': s.menu === 'goto', onClick: () => m.setMenu('goto') }, [el('span', { key: 't', className: 'hgt-gotolabel' }, 'Go-To'), jsx(Icon, { key: 'c', name: 'chevron', size: 12 })]),
       s.menu === 'goto' &&
         el('div', { key: 'm', className: 'hgt-pop hgt-pop-left', role: 'menu' },
           GOTO_ITEMS.map((it, i) =>
@@ -1239,9 +1239,9 @@ const CSS = `
 
 export default {
   id: PLUGIN_ID,
-  name: 'Hermes Go-To',
-  description: 'An agent-first sidebar: your agents, each agent’s bot chat and chats, pinned chats, and a Go-To menu.',
-  version: '0.1.0',
+  name: 'Agent Deck',
+  description: 'Agent Deck, by Atlas Omnia: an agent-first sidebar with your agents, each agent’s bot chat and chats, pinned chats, and Go-To and Apps menus.',
+  version: '0.2.0',
   defaultEnabled: true,
   register(ctx) {
     try {
@@ -1282,8 +1282,8 @@ export default {
     })
     const palette = SDK.PALETTE_AREA
     if (palette) {
-      ctx.register({ id: 'show-agents', area: palette, data: { id: 'hermes-goto.show-agents', label: 'Go-To: Show agent sidebar', keywords: ['agents', 'sidebar', 'go-to'], run: () => model.showAgents() } })
-      ctx.register({ id: 'show-chats', area: palette, data: { id: 'hermes-goto.show-chats', label: 'Go-To: Show classic Chats list', keywords: ['chats', 'sessions', 'classic'], run: () => model.go('chats') } })
+      ctx.register({ id: 'show-agents', area: palette, data: { id: 'hermes-goto.show-agents', label: 'Agent Deck: Show agent sidebar', keywords: ['agents', 'sidebar', 'go-to'], run: () => model.showAgents() } })
+      ctx.register({ id: 'show-chats', area: palette, data: { id: 'hermes-goto.show-chats', label: 'Agent Deck: Show classic Chats list', keywords: ['chats', 'sessions', 'classic'], run: () => model.go('chats') } })
     }
     model.start()
   }
