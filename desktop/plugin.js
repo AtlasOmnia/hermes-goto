@@ -1210,8 +1210,9 @@ function PinnedChatRow({ m, s, chat, index, count, dnd, nextId }) {
   }, [
     els('button', { key: 'b', type: 'button', className: cx('hgt-agent hgt-pchat', on && 'is-selected'), title: `${chat.title} · ${agent.name}`, onClick: () => !s.edit && m.openPinned(chat) }, [
       s.edit ? el('span', { key: 'g', className: 'hgt-grip' }, jsx(Icon, { name: 'grip', size: 12 })) : null,
-      jsx(Avatar, { key: 'a', agent, src: s.avatars[agent.key], size: 20 }),
-      els('span', { key: 'm', className: 'hgt-meta' }, [el('span', { key: 't', className: 'hgt-name hgt-normal' }, chat.title || 'Untitled chat'), s.prefs.density === 'compact' ? null : el('span', { key: 's', className: 'hgt-sub' }, agent.name)])
+      jsx(Avatar, { key: 'a', agent, src: s.avatars[agent.key], size: 18 }),
+      // Pinned chats stay one compact line in every density; the agent's avatar (and the tooltip) say whose chat it is.
+      els('span', { key: 'm', className: 'hgt-meta' }, [el('span', { key: 't', className: 'hgt-name hgt-normal' }, chat.title || 'Untitled chat')])
     ]),
     s.edit
       ? jsx(Arrows, { key: 'x', label: chat.title, first: index === 0, last: index === count - 1, onUp: () => m.stepPinnedChat(chat.sessionId, -1), onDown: () => m.stepPinnedChat(chat.sessionId, 1) })
@@ -1454,6 +1455,9 @@ const CSS = `
 .hgt-agent{flex:1;min-width:0;display:flex;align-items:center;gap:9px;text-align:left;border-radius:8px;padding:6px 7px}
 .hgt-d-compact .hgt-agent{padding:4px 7px;gap:8px}
 .hgt-d-detailed .hgt-agent{padding:7px 7px}
+.hgt-root .hgt-agent.hgt-pchat{padding:3px 7px;gap:8px}
+.hgt-root .hgt-pchat .hgt-name{font-size:12.5px}
+.hgt-pchat + .hgt-pinbtn{width:22px;height:22px}
 .hgt-agent:hover{background:var(--ui-row-hover-background)}
 .hgt-agent.is-selected{background:var(--ui-row-active-background,var(--ui-selection-background))}
 .hgt-av{flex:none;border-radius:28%;object-fit:cover}

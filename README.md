@@ -32,7 +32,8 @@ so the sidebar stays usable in landscape and on small windows.
   Turn off *Chats in their own column* to get a two-column layout where clicking an agent
   slides to its chats instead.
 - **Pinned chats** are Hermes's own pins (the same ones the classic Chats list shows), from every
-  agent. They open in place without leaving the agent list. Pin or unpin from any chat row.
+  agent, as one compact line each in every row density. They open in place without leaving the
+  agent list. Pin or unpin from any chat row.
 - **Pinned agents**: right-click an agent (or drag it) to pin it.
 - **Reorder** agents, pinned chats and whole sections: drag, the arrow buttons in
   *Reorder* mode, or Alt+Up / Alt+Down on a focused agent.
