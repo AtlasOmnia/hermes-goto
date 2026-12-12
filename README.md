@@ -3,34 +3,31 @@
 An agent-first sidebar plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) Desktop.
 An independent community plugin, not made by Nous Research.
 
-Three columns: **your agents**, then the selected agent's **bot chat** with **all of its chats**,
-then the conversation. Hermes's own places (All chats, Inbox, Connections, Hermes Market, Library,
-Routines, Settings) live in one **Go-To** menu, and plugins live in an **Apps** menu beside it,
-so the sidebar stays usable in landscape and on small windows.
+Three columns at most: **your agents**, then the selected agent's **main chat** with **all of its
+chats**, then the conversation. Hermes's own places (All chats, Group chats, Inbox, Connections,
+Hermes Market, Library, Routines, Settings) live in one **Go-To** menu, and plugin pages live in an
+**Apps** menu beside it, so the window stays usable in landscape and on small screens.
 
-Works in both the **redesigned interface** (drawn with its own look) and the **classic** one.
-In the redesign the agent list sits in the app's left menu, under its buttons, so the window has
-three columns at most: the menu with your agents, the selected agent's chats, and the
-conversation. Folding the menu leaves just the agents' avatars. Turn off *Agents in the left menu*
-in the filter menu to put the list back beside the menu.
-When the window is too narrow for three columns, the agents and an agent's chats share one
-column: click an agent to see its chats, and *All agents* goes back.
+In the **redesigned interface** the agent list sits in the app's own left menu, under its buttons,
+and is drawn in the redesign's style. Folding that menu leaves just the agents' avatars. In the
+**classic** interface Agent Deck is the sidebar, with the agents and an agent's chats side by side.
 
-![Agent Deck: agents, the selected agent's chats, and the conversation](docs/images/overview-light.png)
+![Agent Deck in the redesigned interface: agents in the left menu, the selected agent's chats, and the conversation](docs/images/overview-redesign.png)
 
-<sub>Screenshots show made-up sample agents. They are the real plugin rendered by `npm run demo`.</sub>
+<sub>Screenshots show made-up sample agents and chats, rendered by the real plugin in a test
+copy of Hermes (redesign) or by `npm run demo` (classic). "Example Plugin" is a stand-in page.</sub>
 
-| Two-column mode | Filter and view | Go-To menu |
+| Go-To menu | Apps menu | Left menu folded |
 | --- | --- | --- |
-| <img src="docs/images/agent-view.png" alt="An agent's bot card with New chat and Settings, and its chats grouped by day" width="250"> | <img src="docs/images/filter.png" alt="Filter popover: show, sort, row density and options" width="250"> | <img src="docs/images/goto-menu.png" alt="Go-To menu listing Agents, All chats, Inbox, Agents page, Connections, Hermes Market, Library, Routines and Settings" width="250"> |
+| <img src="docs/images/goto-redesign.png" alt="Go-To menu listing All chats, Group chats, Inbox, Manage agents, Connections, Hermes Market, Library, Routines and Settings" width="250"> | <img src="docs/images/apps-redesign.png" alt="Apps menu listing a plugin page, Add this page and Manage plugins" width="250"> | <img src="docs/images/folded-redesign.png" alt="The left menu folded to icons, with the agents shown as avatars" width="250"> |
 
-| Apps menu | Scheduled reports | Reorder mode |
+**Classic interface:**
+
+![Agent Deck in the classic interface](docs/images/overview-light.png)
+
+| Agent's chats | Filter and view | Scheduled reports |
 | --- | --- | --- |
-| <img src="docs/images/apps-menu.png" alt="Apps menu listing saved plugin pages, Add this page and Manage plugins" width="250"> | <img src="docs/images/bell.png" alt="Bell popover listing scheduled reports with unread dots" width="250"> | <img src="docs/images/reorder.png" alt="Reorder mode with drag handles and up and down arrows" width="250"> |
-
-**Dark theme, detailed rows:**
-
-![Agent list in a dark theme with detailed rows](docs/images/overview-dark.png)
+| <img src="docs/images/agent-view.png" alt="An agent's card with New chat and Settings, and its chats grouped by day" width="250"> | <img src="docs/images/filter.png" alt="Filter popover: show, sort, row density and options" width="250"> | <img src="docs/images/bell.png" alt="Bell popover listing scheduled reports with unread dots" width="250"> |
 
 ## Features
 
@@ -51,8 +48,10 @@ column: click an agent to see its chats, and *All agents* goes back.
 - **Reorder** agents, pinned chats and whole sections: drag, the arrow buttons in
   *Reorder* mode, or Alt+Up / Alt+Down on a focused agent. Up / Down / Home / End move between
   agents.
-- **Agent Deck button**: a button on the redesign's rail (a row in classic's Chats list) brings
-  the agent list back from anywhere, including Go-To > *All chats*.
+- **Agents in the left menu** (redesign): turn off *Agents in the left menu* in the filter menu
+  to put the list in its own column beside the menu instead.
+- **Agent Deck button**: a button in the redesign's left menu (a row in classic's Chats list)
+  brings the agents and chats back from anywhere, including Go-To > *All chats*.
 - **Filter and view** (funnel button): show All / New / Working / Needs you; sort by
   My order / Recent / A-Z; Compact, Comfortable (default) or Detailed rows.
 - **Go-To** holds Hermes's own places: All chats, Group chats (group and bot-to-bot chats),
@@ -72,19 +71,25 @@ column: click an agent to see its chats, and *All agents* goes back.
 ## Requirements
 
 - Hermes Desktop **0.23.6 or newer**. Classic was tested on 0.23.6. The redesigned interface was
-  tested in the browser web view of a Hermes build from December 2026 (`28e99c8`). Older
-  redesign builds did not show plugin panes.
-- In the redesign, Agent Deck takes the place of the app's own chat list beside the rail. The
-  rail itself stays; Cmd+B (or *Hide chats*) folds Agent Deck away with that side.
-- Below 1024 px the redesign puts the side panel in a sheet: open it with *Show chats* and pick
-  its **Agents** tab. Clicking an agent there opens its chat and closes the sheet.
+  tested with a Hermes build from December 2026 (`28e99c8`); older redesign builds did not show
+  plugin panes.
+- In the redesign, Agent Deck's chats column takes the place of the app's own chat list. Cmd+B
+  (or *Hide chats*) folds it away. The SDK has no supported way to add to the app's left menu, so
+  Agent Deck places its agent list there itself. If a Hermes update changes that menu, the list
+  falls back to its own column beside the menu.
+- Below 1024 px the redesign shows the chats column as a sheet (*Show chats*). The agents stay in
+  the left menu; clicking one opens its main chat.
+- On a tall, narrow (portrait) window the chats column may need a smaller zoom (about 90%).
+- Hermes itself can only save pin changes for the window's own agent, and can restore an old pin
+  when it starts. Agent Deck keeps your pins and unpins as you made them; Hermes's own Chats list
+  may still show the old pin.
 
 ## Install
 
 **Install link** (opens Hermes, shows the exact commit for review, then installs and enables):
 
 ```
-hermes://plugin/install?repo=AtlasOmnia/hermes-goto&enable=1
+hermes://plugin/install?repo=AtlasOmnia/agent-deck&enable=1
 ```
 
 **Manual install**: copy `desktop/plugin.js` from this repo to
@@ -94,17 +99,18 @@ hermes://plugin/install?repo=AtlasOmnia/hermes-goto&enable=1
 ```
 
 (`~/.hermes` on macOS and Linux, `%USERPROFILE%\.hermes` on Windows). It is on as soon as it is
-installed (you can switch it off in **Capabilities > Plugins**). The first time it loads, the
-Agents tab is brought to the front of the sidebar. The classic Chats list is one Go-To item away.
+installed (switch it off in **Hermes Market > Plugins** in the redesign, **Capabilities > Plugins**
+in classic). The app's own Chats list is one Go-To item away.
 
 **Web view** (a browser pointed at a Hermes host): install the plugin on the host. Each browser
 keeps its own view settings (agent order, pinned agents, filters), and signing in to the web view
 again can reset them. Pinned chats come from Hermes, so they are never lost.
 
-To remove it, turn it off in Capabilities > Plugins, or delete the folder.
+To remove it, turn it off in the plugin list, or delete the folder.
 
-Agent Deck was first published as "Hermes Go-To". Its plugin id, folder name (`hermes-goto`) and
-saved settings are unchanged, so an existing install keeps working.
+Agent Deck was first published as "Hermes Go-To" (repo `AtlasOmnia/hermes-goto`, which now
+redirects here). Its plugin id, folder name (`hermes-goto`) and saved settings are unchanged, so an
+existing install keeps working.
 
 ## What it reads and stores
 
@@ -112,14 +118,17 @@ saved settings are unchanged, so an existing install keeps working.
   through the Desktop plugin SDK, over the window's existing connection. It sends nothing
   anywhere else and has no network code of its own.
 - Chat lists are read from saved history, so opening an agent does not start that agent's backend.
-- Preferences (order, pins, filters, density, read markers, and the titles of pinned chats)
-  are kept in the plugin's own local storage on this machine.
+- Preferences (order, pins, filters, density, read markers, and your recent pin and unpin
+  changes with the chat titles) are kept in the plugin's own local storage on this machine.
+- In the redesign it reads the left menu's plugin buttons (their labels and icons) to list them in
+  Apps, and hides them from the menu while *Move plugin pages into Apps* is on.
 
 ## For plugin authors: list your pages in Apps
 
-Plugins can't read each other's sidebar links through the SDK, so Go-To offers a small hand-off.
-Publish your pages on a shared object and they appear under **Apps > Pages** (hidden while your
-plugin is switched off):
+In the redesign, a page you register with a `sidebar.nav` button shows up in Apps by itself.
+For classic (where plugins can't read each other's sidebar links through the SDK), publish your
+pages on a shared object and they appear under **Apps > Pages** (hidden while your plugin is
+switched off):
 
 ```js
 register(ctx) {

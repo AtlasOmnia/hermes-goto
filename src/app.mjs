@@ -1596,7 +1596,7 @@ ${RAIL_CSS}`
 export default {
   id: PLUGIN_ID,
   name: 'Agent Deck',
-  description: 'Agent Deck, by Atlas Omnia: an agent-first sidebar with your agents, each agent’s bot chat and chats, pinned chats, and Go-To and Apps menus.',
+  description: 'Agent Deck, by Atlas Omnia: an agent-first sidebar with your agents, each agent’s main chat and chats, and Go-To and Apps menus.',
   version: '0.3.2',
   defaultEnabled: true,
   register(ctx) {
@@ -1673,7 +1673,7 @@ export default {
     const palette = SDK.PALETTE_AREA
     if (palette) {
       ctx.register({ id: 'show-agents', area: palette, data: { id: 'hermes-goto.show-agents', label: 'Agent Deck: Show agent sidebar', keywords: ['agents', 'sidebar', 'go-to'], run: () => model.showAgents() } })
-      ctx.register({ id: 'show-chats', area: palette, data: { id: 'hermes-goto.show-chats', label: 'Agent Deck: Show classic Chats list', keywords: ['chats', 'sessions', 'classic'], run: () => model.go('chats') } })
+      ctx.register({ id: 'show-chats', area: palette, data: { id: 'hermes-goto.show-chats', label: 'Agent Deck: Show the app’s Chats list', keywords: ['chats', 'sessions', 'classic'], run: () => model.go('chats') } })
     }
     model.start()
   }
