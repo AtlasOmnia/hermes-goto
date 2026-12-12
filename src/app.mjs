@@ -3,7 +3,7 @@
 // scripts/build.mjs inlines ./core.mjs and writes desktop/plugin.js (the file the app loads).
 import * as SDK from '@hermes/plugin-sdk'
 import { jsx, jsxs, Fragment } from 'react/jsx-runtime'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import * as C from './core.mjs'
 
 const PLUGIN_ID = 'hermes-goto'
@@ -55,6 +55,9 @@ function createModel(ctx) {
     hostPins: null,
     windowProfile: host?.state?.profile?.get?.() ?? '',
     chatsFit: true,
+    // The agent list is showing inside the app's left menu (redesign), and whether that menu is folded.
+    railMounted: false,
+    railCollapsed: false,
     // Pane visibility from the host (true until it says otherwise, so older desktops behave as before).
     agentsOnScreen: true,
     coreListOnScreen: false
@@ -311,6 +314,7 @@ function createModel(ctx) {
     refreshRoster,
     setQuery: query => set({ query }),
     setChatsPane: w => w !== state.chatsPane && set({ chatsPane: w }),
+    setRail: (mounted, collapsed = false) => (mounted !== state.railMounted || collapsed !== state.railCollapsed) && set({ railMounted: mounted, railCollapsed: collapsed }),
     setLayout(measure) {
       const fit = C.chatsColumnFits({ ...measure, chatsWidth: CHATS_WIDTH, minConversation: MIN_CONVERSATION }, state.chatsFit)
       if (fit !== state.chatsFit) set({ chatsFit: fit })
@@ -325,6 +329,12 @@ function createModel(ctx) {
       setPrefs(C.markSeen(state.prefs, [key], nowSec()))
       void loadSessions(key)
       void actions.openBot(key)
+      // From the left menu: make sure the agent's chats are on screen.
+      if (state.railMounted && !state.agentsOnScreen) {
+        try {
+          host.revealPane?.(PANE_ID)
+        } catch {}
+      }
     },
     back: () => set({ view: 'list', focusSelected: true }),
     focusDone: () => state.focusSelected && set({ focusSelected: false }),
@@ -687,9 +697,17 @@ function sidebarTabs() {
   }
 }
 
-function Header({ m, s }) {
+/** Inside the app's left menu a popover can't spill out of the menu, so it is placed on the page. */
+function popAt(anchorRef, on) {
+  if (!on || !anchorRef.current) return undefined
+  const r = anchorRef.current.getBoundingClientRect()
+  const top = Math.round(r.bottom + 6)
+  return { position: 'fixed', top, left: Math.round(r.left), right: 'auto', zIndex: 60, maxHeight: Math.max(160, window.innerHeight - top - 12), overflowY: 'auto' }
+}
+
+function Header({ m, s, rail = false }) {
   const headRef = useRef(null)
-  const tucked = s.prefs.tuckTabs && !IS_NATIVE
+  const tucked = s.prefs.tuckTabs && !IS_NATIVE && !rail
   const pad = useTitlebarClearance(headRef, tucked)
   const gotoRef = useOutside(s.menu === 'goto', m.closeMenu)
   const bellRef = useOutside(s.menu === 'bell', m.closeMenu)
@@ -699,7 +717,7 @@ function Header({ m, s }) {
     els('div', { key: 'g', className: 'hgt-rel', ref: gotoRef }, [
       els('button', { key: 'b', type: 'button', className: 'hgt-goto', 'aria-haspopup': 'menu', 'aria-expanded': s.menu === 'goto', onClick: () => m.setMenu('goto') }, [el('span', { key: 't', className: 'hgt-gotolabel' }, 'Go-To'), jsx(Icon, { key: 'c', name: 'chevron', size: 12 })]),
       s.menu === 'goto' &&
-        el('div', { key: 'm', className: 'hgt-pop hgt-pop-left', role: 'menu' },
+        el('div', { key: 'm', className: 'hgt-pop hgt-pop-left', role: 'menu', style: popAt(gotoRef, rail) },
           GOTO_ITEMS.map((it, i) =>
             it.sep
               ? el('div', { key: i, className: 'hgt-sep', role: 'separator' })
@@ -711,8 +729,15 @@ function Header({ m, s }) {
     ]),
     els('div', { key: 'apps', ref: appsRef }, [
       els('button', { key: 'b', type: 'button', className: 'hgt-goto hgt-apps', 'aria-haspopup': 'menu', 'aria-expanded': s.menu === 'apps', onClick: () => m.setMenu('apps') }, [jsx(Icon, { key: 'i', name: 'grid', size: 14 }), el('span', { key: 't' }, 'Apps')]),
-      s.menu === 'apps' && jsx(AppsMenu, { key: 'm', m, s })
+      s.menu === 'apps' && jsx(AppsMenu, { key: 'm', m, s, style: popAt(appsRef, rail) })
     ]),
+    rail ? null : jsx(HeaderTools, { key: 'tools', m, s, bellRef, unread })
+  ])
+}
+
+/** Bell (scheduled reports) and New chat. */
+function HeaderTools({ m, s, bellRef, unread }) {
+  return el(Fragment, null, [
     el('div', { key: 'sp', className: 'hgt-spacer' }),
     els('div', { key: 'bell', ref: bellRef }, [
       els('button', { key: 'b', type: 'button', className: 'hgt-icon', title: 'Scheduled reports', 'aria-label': `Scheduled reports, ${unread} unread`, 'aria-haspopup': 'dialog', 'aria-expanded': s.menu === 'bell', onClick: () => { m.setMenu('bell'); if (s.menu !== 'bell') void m.refreshInbox() } }, [
@@ -723,6 +748,12 @@ function Header({ m, s }) {
     ]),
     el('button', { key: 'new', type: 'button', className: 'hgt-icon', title: 'New chat', 'aria-label': 'New chat', onClick: () => m.newChat(s.selected) }, jsx(Icon, { name: 'pencil' }))
   ])
+}
+
+/** Top of the chats column when the agent list lives in the left menu: bell and New chat. */
+function ChatsTop({ m, s }) {
+  const bellRef = useOutside(s.menu === 'bell', m.closeMenu)
+  return el('div', { className: 'hgt-top' }, jsx(HeaderTools, { m, s, bellRef, unread: s.inbox.unread }))
 }
 
 /** Apps: the other sidebar tabs (Bots and other plugin panes), the plugin pages the user saved, and
@@ -782,7 +813,7 @@ function railPages() {
 }
 const RAIL_TUCK_CSS = `html[data-shell=portal] ${RAIL_PLUGINS} > :not([aria-label="${OWN_RAIL_LABEL}"]):not(:has([aria-label="${OWN_RAIL_LABEL}"])){display:none!important}`
 
-function AppsMenu({ m, s }) {
+function AppsMenu({ m, s, style }) {
   const tabs = sidebarTabs()
   const rail = railPages()
   const here = (() => {
@@ -796,7 +827,7 @@ function AppsMenu({ m, s }) {
   const provided = providedApps().filter(p => !railLabels.has(p.label.toLowerCase()))
   const saved = s.prefs.apps.filter(a => !provided.some(p => p.path === a.path) && !railLabels.has(a.label.toLowerCase()))
   const canAdd = C.isPagePath(here) && !s.prefs.apps.some(a => a.path === here) && !provided.some(p => p.path === here)
-  return els('div', { className: 'hgt-pop hgt-appspop', role: 'menu', 'aria-label': 'Apps' }, [
+  return els('div', { className: 'hgt-pop hgt-appspop', role: 'menu', 'aria-label': 'Apps', style }, [
     tabs.length ? el('div', { key: 'tc', className: 'hgt-cap hgt-pad-cap' }, 'Sidebar tabs') : null,
     ...tabs.map(t => els('button', { key: 't' + t.id, type: 'button', role: 'menuitem', className: 'hgt-menuitem', onClick: () => m.openTab(t.id) }, [jsx(AppIcon, { key: 'i', name: 'layout-sidebar-left' }), el('span', { key: 'l' }, t.label)])),
     el('div', { key: 'pc', className: 'hgt-cap hgt-pad-cap' }, 'Pages'),
@@ -854,11 +885,11 @@ function SearchRow({ m, s }) {
   const p = s.prefs
   const filtered = p.show !== 'all' || p.sort !== 'manual'
   return els('div', { className: 'hgt-searchrow hgt-rel', ref }, [
-    els('label', { key: 's', className: 'hgt-search' }, [jsx(Icon, { key: 'i', name: 'search', size: 14 }), el('input', { key: 'q', value: s.query, placeholder: 'Search agents', 'aria-label': 'Search agents', onChange: e => m.setQuery(e.target.value) })]),
+    els('label', { key: 's', className: 'hgt-search' }, [jsx(Icon, { key: 'i', name: 'search', size: 14 }), el('input', { key: 'q', value: s.query, placeholder: s.rail ? 'Search' : 'Search agents', 'aria-label': 'Search agents', onChange: e => m.setQuery(e.target.value) })]),
     el('button', { key: 'r', type: 'button', className: 'hgt-icon', title: 'Mark all read', 'aria-label': 'Mark all read', onClick: () => m.markAllRead() }, jsx(Icon, { name: 'checks' })),
     els('button', { key: 'f', type: 'button', className: cx('hgt-icon', s.menu === 'filter' && 'is-open'), title: 'Filter and view', 'aria-label': 'Filter and view options', 'aria-haspopup': 'dialog', 'aria-expanded': s.menu === 'filter', onClick: () => m.setMenu('filter') }, [jsx(Icon, { key: 'i', name: 'filter' }), filtered ? el('span', { key: 'd', className: 'hgt-dot' }) : null]),
     s.menu === 'filter' &&
-      els('div', { key: 'p', className: 'hgt-pop hgt-filterpop', role: 'dialog', 'aria-label': 'Filter and view' }, [
+      els('div', { key: 'p', className: 'hgt-pop hgt-filterpop', role: 'dialog', 'aria-label': 'Filter and view', style: s.rail ? { ...popAt(ref, true), width: 300 } : undefined }, [
         el('div', { key: 'c1', className: 'hgt-cap' }, 'Show'),
         jsx(Seg, { key: 's1', name: 'show', value: p.show, onPick: v => m.setPref('show', v) }),
         el('div', { key: 'c2', className: 'hgt-cap' }, 'Sort agents'),
@@ -870,6 +901,7 @@ function SearchRow({ m, s }) {
         els('button', { key: 't4', type: 'button', role: 'switch', 'aria-checked': p.pinnedChatsInList, className: 'hgt-row', onClick: () => m.setPref('pinnedChatsInList', !p.pinnedChatsInList) }, [el('span', { key: 'l' }, 'Pinned chats in the agent list'), el('span', { key: 'w', className: cx('hgt-switch', p.pinnedChatsInList && 'is-on') })]),
         // The redesign has no sidebar tab strip to tuck away.
         portal ? null : els('button', { key: 't3', type: 'button', role: 'switch', 'aria-checked': p.tuckTabs, className: 'hgt-row', onClick: () => m.setPref('tuckTabs', !p.tuckTabs) }, [el('span', { key: 'l' }, 'Open sidebar tabs from Go-To'), el('span', { key: 'w', className: cx('hgt-switch', p.tuckTabs && 'is-on') })]),
+        portal ? els('button', { key: 't6', type: 'button', role: 'switch', 'aria-checked': p.agentsInRail, className: 'hgt-row', onClick: () => m.setPref('agentsInRail', !p.agentsInRail) }, [el('span', { key: 'l' }, 'Agents in the left menu'), el('span', { key: 'w', className: cx('hgt-switch', p.agentsInRail && 'is-on') })]) : null,
         portal ? els('button', { key: 't5', type: 'button', role: 'switch', 'aria-checked': p.appsFromRail, className: 'hgt-row', onClick: () => m.setPref('appsFromRail', !p.appsFromRail) }, [el('span', { key: 'l' }, 'Move plugin pages into Apps'), el('span', { key: 'w', className: cx('hgt-switch', p.appsFromRail && 'is-on') })]) : null,
         els('button', { key: 't2', type: 'button', role: 'switch', 'aria-checked': p.tuckNav, className: 'hgt-row', onClick: () => m.setPref('tuckNav', !p.tuckNav) }, [el('span', { key: 'l' }, 'Move Library, Routines, Connections into Go-To'), el('span', { key: 'w', className: cx('hgt-switch', p.tuckNav && 'is-on') })]),
         el('button', { key: 'e', type: 'button', className: 'hgt-row', onClick: () => m.setEdit(true) }, 'Reorder agents and sections…'),
@@ -956,7 +988,7 @@ function AgentRow({ m, s, agent, section, index, count, dnd, nextId }) {
   const live = s.live[agent.key]
   const fresh = C.isNew(agent, p)
   const selected = s.selected === agent.key
-  const size = p.density === 'compact' ? 22 : p.density === 'comfortable' ? 30 : 34
+  const size = s.rail ? (s.railCollapsed ? 28 : 24) : p.density === 'compact' ? 22 : p.density === 'comfortable' ? 30 : 34
   const age = C.shortAge(agent.lastActive, nowSec(), tz())
   const hint = [agent.name, agent.lastPreview, age].filter(Boolean).join(' · ')
   return els('div', {
@@ -1173,6 +1205,56 @@ function DeckRoute({ m }) {
   return el('div', { className: 'hgt-muted hgt-pad' }, 'Showing your agents…')
 }
 
+// ── the agent list inside the app's left menu (redesign) ─────────────────────
+// Mounted from a title-bar slot, which the redesign keeps mounted (hidden) at all times; its content
+// node is then moved into the left menu, between the menu's buttons and its foot (Notifications,
+// Settings). If the menu can't be found, nothing moves and the agent list stays in Agent Deck's pane.
+
+const RAIL = '[data-slot=global-nav]'
+
+function RailAgents({ m }) {
+  const s0 = useSyncExternalStore(m.subscribe, m.getSnapshot, m.getSnapshot)
+  const portal = usePortal()
+  const want = portal && s0.prefs.agentsInRail
+  const holder = useRef(null)
+  const node = useRef(null)
+  useLayoutEffect(() => {
+    if (!want) return undefined
+    const place = () => {
+      const el = node.current
+      const rail = document.querySelector(RAIL)
+      if (!el) return
+      if (!rail) {
+        if (el.parentNode !== holder.current) holder.current?.appendChild(el)
+        m.setRail(false)
+        return
+      }
+      if (el.parentNode !== rail) rail.insertBefore(el, rail.querySelector(':scope > .portal-rail-foot'))
+      m.setRail(true, rail.dataset.collapsed === 'true')
+    }
+    place()
+    const t = setInterval(place, 1000)
+    let mo = null
+    try {
+      mo = new MutationObserver(place)
+      const rail = document.querySelector(RAIL)
+      if (rail) mo.observe(rail, { attributes: true, attributeFilter: ['data-collapsed'] })
+    } catch {}
+    return () => {
+      clearInterval(t)
+      mo?.disconnect()
+      const el = node.current
+      if (el && holder.current && el.parentNode !== holder.current) holder.current.appendChild(el)
+      m.setRail(false)
+    }
+  }, [want])
+  const s = { ...s0, wide: true, rail: true }
+  return el('div', { ref: holder, hidden: true }, el('div', { ref: node, className: cx('hgt-root hgt-rail', `hgt-d-${s.prefs.density}`, s.railCollapsed && 'is-collapsed', s.edit && 'is-editing') },
+    want && s0.railMounted
+      ? [el('style', { key: 'css' }, CSS), jsx(Header, { key: 'h', m, s, rail: true }), jsx(SearchRow, { key: 's', m, s }), jsx(AgentList, { key: 'l', m, s })]
+      : null))
+}
+
 // ── root ─────────────────────────────────────────────────────────────────────
 
 function Root({ m }) {
@@ -1204,6 +1286,15 @@ function Root({ m }) {
   const wide = external || (s0.prefs.twoColumn && width >= TWO_COLUMN_MIN)
   const s = { ...s0, wide }
   const densityClass = `hgt-d-${s.prefs.density}`
+  if (s0.railMounted) {
+    // The agents are in the left menu: this pane is the selected agent's chats column.
+    return els('div', { ref: attach, className: cx('hgt-root hgt-chatsonly', densityClass), 'data-hgt-layout': 'rail' }, [
+      el('style', { key: 'css' }, CSS),
+      s.prefs.tuckTabs ? el('style', { key: 'tuck' }, TUCK_CSS) : null,
+      jsx(ChatsTop, { key: 't', m, s }),
+      jsx(AgentColumn, { key: 'c', m, s: { ...s, wide: true }, column: true })
+    ])
+  }
   let body
   if (wide && s.selected && !external) {
     body = els('div', { className: 'hgt-cols' }, [
@@ -1331,6 +1422,32 @@ ${P} .hgt-cap{text-transform:none;letter-spacing:0;font-family:var(--portal-side
 ${P} .hgt-seg button.is-on,${P} .hgt-switch.is-on,${P} .hgt-count{background:var(--portal-surface-brand,var(--ui-accent));color:var(--portal-text-on-brand,#fff)}
 ${P} .hgt-col-list{border-right:0;box-shadow:inset -1px 0 0 var(--portal-stroke-divider,transparent)}
 ${P} button:focus-visible,${P} [role=button]:focus-visible{outline:2px solid var(--portal-focus-ring-color,var(--portal-text-brand));outline-offset:1px}
+`
+
+/* The agent list inside the redesign's left menu: rows in the menu's own style, avatars only when
+ * the menu is folded. The plugin-page group above it stops growing so the list gets the room. */
+const R = 'html[data-shell=portal] .hgt-rail'
+const RAIL_CSS = `
+html[data-shell=portal] ${RAIL}:has(> .hgt-rail) > .portal-rail-plugins{flex:0 0 auto}
+${R}{flex:1 1 0;min-height:0;height:auto;margin:0 -6px;-webkit-app-region:no-drag}
+${R} .hgt-top{padding:2px 6px 6px;gap:6px}
+${R} .hgt-top > div{flex:1;min-width:0}
+${R} .hgt-goto{width:100%;justify-content:center;height:32px}
+${R} .hgt-searchrow{padding:0 6px 4px;gap:2px}
+${R} .hgt-search{height:32px}
+${R} .hgt-icon{width:28px;height:28px}
+${R} .hgt-scroll{padding:0 6px 8px;scrollbar-width:thin}
+${R} .hgt-sechead{padding:10px 4px 4px}
+${R} .hgt-agentwrap{margin-bottom:2px}
+${R} .hgt-agent{padding:5px 6px;gap:8px;background:none;box-shadow:none;border-radius:var(--portal-radius-control,8px)}
+${R} .hgt-agent:hover{background:var(--portal-sidebar-hover);filter:none}
+${R} .hgt-agent.is-selected{background:var(--portal-sidebar-agent-fill-open);box-shadow:inset 0 0 0 1px var(--portal-sidebar-agent-rule-open,transparent)}
+${R} .hgt-name{font-weight:500}
+${R} .hgt-sub{display:none}
+${R}.is-collapsed .hgt-top,${R}.is-collapsed .hgt-searchrow,${R}.is-collapsed .hgt-sechead,${R}.is-collapsed .hgt-meta,${R}.is-collapsed .hgt-right,${R}.is-collapsed .hgt-note-line,${R}.is-collapsed .hgt-editbar{display:none}
+${R}.is-collapsed .hgt-agent{justify-content:center;padding:6px 0}
+${R}.is-collapsed .hgt-scroll{padding-top:6px}
+html[data-shell=portal] .hgt-chatsonly .hgt-top{padding-bottom:4px}
 `
 
 const CSS = `
@@ -1473,13 +1590,14 @@ const CSS = `
 .hgt-muted{color:var(--ui-text-tertiary)}
 .hgt-pad{padding:10px 12px}
 .hgt-orb{display:inline-grid;place-items:center;border-radius:50%;overflow:hidden}
-${PORTAL_CSS}`
+${PORTAL_CSS}
+${RAIL_CSS}`
 
 export default {
   id: PLUGIN_ID,
   name: 'Agent Deck',
   description: 'Agent Deck, by Atlas Omnia: an agent-first sidebar with your agents, each agent’s bot chat and chats, pinned chats, and Go-To and Apps menus.',
-  version: '0.3.1',
+  version: '0.3.2',
   defaultEnabled: true,
   register(ctx) {
     try {
@@ -1499,7 +1617,7 @@ export default {
     const syncChatsPane = () => {
       const st = model.getSnapshot()
       // Own column only when there is room for it, and not beside the app's own Chats list.
-      const want = st.prefs.twoColumn && st.chatsFit && !st.coreListOnScreen
+      const want = st.prefs.twoColumn && st.chatsFit && !st.coreListOnScreen && !st.railMounted
       if (want && !chatsDispose) {
         chatsDispose = ctx.register({
           id: 'chats',
@@ -1516,6 +1634,10 @@ export default {
     }
     syncChatsPane()
     const offChats = model.subscribe(syncChatsPane)
+    // The agent list for the redesign's left menu (see RailAgents).
+    try {
+      ctx.register({ id: 'rail-agents', area: 'titleBar.left', render: () => jsx(RailAgents, { m: model }) })
+    } catch {}
     // Plugin pages leave the redesign's rail for Apps. A page-level style (not inside the pane), so
     // the rail stays tidy while the app's own Chats list is showing too; removed with the plugin.
     let railStyle = null

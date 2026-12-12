@@ -46,6 +46,8 @@ export function defaultPrefs(now = 0) {
     pinEditsAt: 0,
     // Redesign: plugin pages leave the rail and are listed in Apps.
     appsFromRail: true,
+    // Redesign: the agent list sits in the app's left menu, so the window has three columns at most.
+    agentsInRail: true,
     apps: [],
     tuckNav: true,
     tuckTabs: true,
@@ -99,6 +101,7 @@ export function normalizePrefs(raw, now = 0) {
     pinEdits: normalizePinEdits(raw.pinEdits),
     pinEditsAt: finite(raw.pinEditsAt) ?? 0,
     appsFromRail: raw.appsFromRail !== false,
+    agentsInRail: raw.agentsInRail !== false,
     apps: normalizeApps(raw.apps),
     tuckNav: raw.tuckNav !== false,
     tuckTabs: raw.tuckTabs !== false,

@@ -9,6 +9,10 @@ Routines, Settings) live in one **Go-To** menu, and plugins live in an **Apps** 
 so the sidebar stays usable in landscape and on small windows.
 
 Works in both the **redesigned interface** (drawn with its own look) and the **classic** one.
+In the redesign the agent list sits in the app's left menu, under its buttons, so the window has
+three columns at most: the menu with your agents, the selected agent's chats, and the
+conversation. Folding the menu leaves just the agents' avatars. Turn off *Agents in the left menu*
+in the filter menu to put the list back beside the menu.
 When the window is too narrow for three columns, the agents and an agent's chats share one
 column: click an agent to see its chats, and *All agents* goes back.
 

@@ -339,3 +339,8 @@ test('a fresh unpin is kept even when Hermes briefly agrees', () => {
   assert.equal(C.settlePinEdits(p.pinEdits, [], [K('ops')], 1000 + 60), p.pinEdits)
   assert.deepEqual(C.settlePinEdits(p.pinEdits, [], [K('ops')], 1000 + C.PIN_EDIT_KEEP), {})
 })
+
+test('the agent list goes into the left menu by default, and can stay in the pane', () => {
+  assert.equal(C.defaultPrefs(0).agentsInRail, true)
+  assert.equal(C.normalizePrefs({ version: 1, agentsInRail: false }, 0).agentsInRail, false)
+})
