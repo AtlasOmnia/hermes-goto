@@ -40,7 +40,9 @@ column: click an agent to see its chats, and *All agents* goes back.
   *Chats in their own column* to always use one column.
 - **Pinned chats** are Hermes's own pins (the same ones the Chats list shows). Each agent's pins
   sit above its chats. Turn on *Pinned chats in the agent list* in the filter menu to also list
-  every pin at the top of the agent list. Pin or unpin from any chat row.
+  every pin at the top of the agent list. Pin or unpin from any chat row. Agent Deck remembers
+  each pin and unpin you make here, because Hermes can only save pins for the window's own agent
+  and can put an old pin back when it starts.
 - **Pinned agents**: right-click an agent (or drag it) to pin it.
 - **Reorder** agents, pinned chats and whole sections: drag, the arrow buttons in
   *Reorder* mode, or Alt+Up / Alt+Down on a focused agent. Up / Down / Home / End move between
@@ -49,10 +51,12 @@ column: click an agent to see its chats, and *All agents* goes back.
   the agent list back from anywhere, including Go-To > *All chats*.
 - **Filter and view** (funnel button): show All / New / Working / Needs you; sort by
   My order / Recent / A-Z; Compact, Comfortable (default) or Detailed rows.
-- **Apps menu** for plugins: every other sidebar tab (such as Bots) is listed there, plus the
-  plugin pages you save with *Add this page* (open the page, then pick it from Apps; remove with x).
-  Plugins can't list each other's pages, so pages are added this way. *Manage plugins* opens
-  Capabilities > Plugins.
+- **Go-To** holds Hermes's own places: All chats, Group chats (group and bot-to-bot chats),
+  Inbox, Manage agents, Connections, Hermes Market, Library, Routines and Settings.
+- **Apps menu** for plugins. In the redesign, every plugin page on the app's rail moves into Apps
+  on its own, with its icon (turn off *Move plugin pages into Apps* to keep them on the rail).
+  In classic, other sidebar tabs (such as Bots) are listed, plus pages you save with
+  *Add this page*. *Manage plugins* opens the plugin list.
 - **Tucked tab strip** (classic): the sidebar's tab strip is hidden while the agent list is
   showing; opening another tab from Apps or Go-To brings it back, so the Agents tab is one click
   away. Turn off *Open sidebar tabs from Go-To* in the filter menu to keep the strip.

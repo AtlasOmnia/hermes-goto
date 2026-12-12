@@ -289,3 +289,53 @@ test('chatsColumnFits keeps the conversation at least the minimum wide', () => {
   assert.equal(C.chatsColumnFits({ viewport: NaN, left: 0, agentsWidth: 300 }, true), true)
   assert.equal(C.chatsColumnFits({ viewport: 1000, left: 0, agentsWidth: 300, chatsWidth: 300, minConversation: 400 }), true)
 })
+
+test('pin edits keep an unpin from coming back until Hermes agrees', () => {
+  const host = [{ sessionId: 's1', agentKey: K('ops'), title: 'A', at: 5 }, { sessionId: 's2', agentKey: K('ops'), title: 'B', at: 4 }]
+  let p = C.setPinEdit(C.defaultPrefs(0), { sessionId: 's1', agentKey: K('ops'), title: 'A' }, false, 10)
+  p = C.setPinEdit(p, { sessionId: 's9', agentKey: K('writer'), title: 'New pin' }, true, 11)
+  const shown = C.applyPinEdits(host, p.pinEdits).map(x => x.sessionId)
+  assert.deepEqual(shown, ['s2', 's9'])
+  // Hermes still says s1 is pinned and s9 is not: both edits stay.
+  assert.equal(C.settlePinEdits(p.pinEdits, host, [K('ops'), K('writer')]), p.pinEdits)
+  // An agent that could not be read settles nothing.
+  const caughtUp = [{ sessionId: 's2', agentKey: K('ops') }, { sessionId: 's9', agentKey: K('writer') }]
+  assert.deepEqual(Object.keys(C.settlePinEdits(p.pinEdits, caughtUp, [K('ops')])), ['s9'])
+  assert.deepEqual(C.settlePinEdits(p.pinEdits, caughtUp, [K('ops'), K('writer')]), {})
+  // Before Hermes's pins load, nothing is applied.
+  assert.equal(C.applyPinEdits(null, p.pinEdits), null)
+})
+
+test('pin edits survive storage and drop junk', () => {
+  const p = C.normalizePrefs({ version: 1, pinEdits: { a: { pinned: false, agentKey: K('ops'), at: 3 }, b: { pinned: true, agentKey: 'junk' }, c: { pinned: 'yes' }, d: { pinned: true, agentKey: K('ops'), title: 't' } } }, 0)
+  assert.deepEqual(Object.keys(p.pinEdits).sort(), ['a', 'd'])
+  assert.equal(C.defaultPrefs(0).pinEdits && Object.keys(C.defaultPrefs(0).pinEdits).length, 0)
+})
+
+test('plugin pages move into Apps by default, and can stay on the rail', () => {
+  assert.equal(C.defaultPrefs(0).appsFromRail, true)
+  assert.equal(C.normalizePrefs({ version: 1 }, 0).appsFromRail, true)
+  assert.equal(C.normalizePrefs({ version: 1, appsFromRail: false }, 0).appsFromRail, false)
+})
+
+test('a second copy of the plugin cannot wipe newer pin edits', () => {
+  const a = C.setPinEdit(C.defaultPrefs(0), { sessionId: 's1', agentKey: K('ops') }, false, 10)
+  const stale = { ...C.defaultPrefs(0), seen: { x: 1 } }
+  // The stale copy saves something else: it takes the newer edits from storage.
+  const saved = C.adoptNewerPinEdits(stale, a)
+  assert.deepEqual(Object.keys(saved.pinEdits), ['s1'])
+  assert.equal(saved.seen.x, 1)
+  // An older stored list never replaces a newer one.
+  assert.equal(C.adoptNewerPinEdits(a, stale), a)
+  // Merging keeps the newer edit per chat.
+  const b = C.setPinEdit(C.defaultPrefs(0), { sessionId: 's1', agentKey: K('ops') }, true, 20)
+  assert.equal(C.mergePinEdits(a.pinEdits, b.pinEdits).s1.pinned, true)
+  assert.equal(C.mergePinEdits(b.pinEdits, a.pinEdits).s1.pinned, true)
+})
+
+test('a fresh unpin is kept even when Hermes briefly agrees', () => {
+  const p = C.setPinEdit(C.defaultPrefs(0), { sessionId: 's1', agentKey: K('ops') }, false, 1000)
+  // Hermes says unpinned right now, but the app may put the old pin back at its next start.
+  assert.equal(C.settlePinEdits(p.pinEdits, [], [K('ops')], 1000 + 60), p.pinEdits)
+  assert.deepEqual(C.settlePinEdits(p.pinEdits, [], [K('ops')], 1000 + C.PIN_EDIT_KEEP), {})
+})

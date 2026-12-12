@@ -78,8 +78,16 @@ function createModel(ctx) {
       ctx.storage.set(C.PREFS_KEY, prefs)
     } catch {}
   }
+  const storedPrefs = () => {
+    try {
+      return C.normalizePrefs(ctx.storage.get(C.PREFS_KEY, null), state.prefs.installedAt)
+    } catch {
+      return null
+    }
+  }
   function setPrefs(next) {
     if (next === state.prefs) return
+    next = C.adoptNewerPinEdits(next, storedPrefs())
     persist(next)
     set({ prefs: next })
     if (next.tuckNav !== prevTuck) syncNavPrefs()
@@ -194,6 +202,7 @@ function createModel(ctx) {
     pinsBusy = true
     try {
       const found = []
+      const read = []
       const queue = [...state.agents]
       const worker = async () => {
         while (!disposed && queue.length) {
@@ -201,11 +210,18 @@ function createModel(ctx) {
           try {
             const reply = await host.listPersistedSessions(agent.route, { profile: agent.profile, limit: 200 })
             for (const row of C.pinnedRows(reply?.sessions)) found.push({ ...row, agentKey: agent.key })
+            read.push(agent.key)
           } catch {}
         }
       }
       await Promise.all([worker(), worker(), worker(), worker()])
-      if (!disposed) set({ hostPins: found })
+      if (disposed) return
+      set({ hostPins: found })
+      // Forget the pins/unpins Hermes has now caught up with; keep the rest.
+      const base = C.adoptNewerPinEdits(state.prefs, storedPrefs())
+      const settled = C.settlePinEdits(base.pinEdits, found, read, nowSec())
+      if (settled !== base.pinEdits) setPrefs({ ...base, pinEdits: settled, pinEditsAt: nowSec() })
+      else if (base !== state.prefs) set({ prefs: base })
     } finally {
       pinsBusy = false
     }
@@ -260,6 +276,21 @@ function createModel(ctx) {
   }
 
   // ── actions ────────────────────────────────────────────────────────────────
+
+  // Pin or unpin: tell Hermes (which can only save it for this window's own agent), and remember the
+  // choice so the next read of another agent's history doesn't undo it.
+  function setPin(chat, pinned) {
+    // Start from the newest saved edits too: the app can briefly run a second copy of this plugin
+    // while a window changes agent, and that copy's older list must not wipe this one.
+    const stored = storedPrefs()?.pinEdits
+    let next = C.setPinEdit({ ...state.prefs, pinEdits: C.mergePinEdits(stored, state.prefs.pinEdits) }, chat, pinned, nowSec())
+    const listed = next.pinnedChats.some(c => c.sessionId === chat.sessionId)
+    if (pinned !== listed) next = C.togglePinChat(next, chat)
+    setPrefs(next)
+    try {
+      host.sessions?.pin?.(chat.sessionId, pinned)
+    } catch {}
+  }
 
   async function openSession(agent, sessionId) {
     if (!agent || !sessionId) return
@@ -331,30 +362,13 @@ function createModel(ctx) {
     },
     reloadChats: key => loadSessions(key),
     togglePinChat(key, row) {
-      const pinned = actions.isPinned(row.id)
-      if (state.hostPins) {
-        set(s => ({ hostPins: pinned ? s.hostPins.filter(p => p.sessionId !== row.id) : [...s.hostPins, { sessionId: row.id, agentKey: key, title: row.title, at: nowSec() }] }))
-      }
-      if (pinned !== state.prefs.pinnedChats.some(c => c.sessionId === row.id)) {
-        try {
-          host.sessions?.pin?.(row.id, !pinned)
-        } catch {}
-        return
-      }
-      setPrefs(C.togglePinChat(state.prefs, { sessionId: row.id, agentKey: key, title: row.title }))
-      try {
-        host.sessions?.pin?.(row.id, !pinned)
-      } catch {}
+      setPin({ sessionId: row.id, agentKey: key, title: row.title }, !actions.isPinned(row.id))
     },
     unpinChat(chat) {
-      if (state.hostPins) set(s => ({ hostPins: s.hostPins.filter(p => p.sessionId !== chat.sessionId) }))
-      if (state.prefs.pinnedChats.some(c => c.sessionId === chat.sessionId)) setPrefs(C.togglePinChat(state.prefs, { sessionId: chat.sessionId }))
-      try {
-        host.sessions?.pin?.(chat.sessionId, false)
-      } catch {}
+      setPin(chat, false)
     },
-    isPinned: id => (state.hostPins ? state.hostPins.some(p => p.sessionId === id) : state.prefs.pinnedChats.some(c => c.sessionId === id)),
-    pinnedChats: () => C.mergePins(state.hostPins, state.prefs.pinnedChats),
+    isPinned: id => actions.pinnedChats().some(c => c.sessionId === id),
+    pinnedChats: () => C.mergePins(C.applyPinEdits(state.hostPins, state.prefs.pinEdits), state.prefs.pinnedChats),
     togglePinAgent: key => setPrefs(C.togglePinAgent(state.prefs, state.agents, key)),
     stepAgent: (key, d) => setPrefs(C.stepAgent(state.prefs, state.agents, key, d)),
     placeAgent: (key, section, before) => setPrefs(C.placeAgent(state.prefs, state.agents, key, section, before)),
@@ -393,6 +407,29 @@ function createModel(ctx) {
       set({ menu: null })
     },
     removeApp: path => setPrefs(C.removeApp(state.prefs, path)),
+    openRailPage(button) {
+      set({ menu: null })
+      try {
+        button.click()
+      } catch {}
+    },
+    // Group and bot-to-bot chats: the redesign keeps them in its own Chats list (a "Group chats"
+    // section); classic keeps them on the Bots tab.
+    groupChats() {
+      set({ menu: null })
+      try {
+        if (document.documentElement.dataset.shell !== 'portal') return host.revealPane?.('hermes-bots:pane')
+        host.revealPane?.('sessions')
+        let tries = 0
+        const find = () => {
+          const section = document.querySelector('[data-slot=group-chats-section]')
+          if (!section) return ++tries < 12 && later(find, 120)
+          section.querySelector('[aria-expanded=false]')?.click()
+          section.scrollIntoView?.({ block: 'start' })
+        }
+        later(find, 60)
+      } catch {}
+    },
     openTab(id) {
       set({ menu: null })
       try {
@@ -623,6 +660,7 @@ function useWidth() {
 
 const GOTO_ITEMS = [
   { label: 'All chats', path: 'chats' },
+  { label: 'Group chats', action: 'groups' },
   { label: 'Inbox', path: '/inbox', badge: 'inbox' },
   { label: 'Manage agents', path: '/profiles' },
   { label: 'Connections', path: '/connections' },
@@ -665,7 +703,7 @@ function Header({ m, s }) {
           GOTO_ITEMS.map((it, i) =>
             it.sep
               ? el('div', { key: i, className: 'hgt-sep', role: 'separator' })
-              : els('button', { key: i, type: 'button', role: 'menuitem', className: 'hgt-menuitem', onClick: () => (it.action === 'agents' ? m.showAgents() : it.pane ? m.openTab(it.pane) : m.go(it.path)) }, [
+              : els('button', { key: i, type: 'button', role: 'menuitem', className: 'hgt-menuitem', onClick: () => (it.action === 'groups' ? m.groupChats() : it.pane ? m.openTab(it.pane) : m.go(it.path)) }, [
                   el('span', { key: 'l' }, it.label),
                   it.badge === 'inbox' && unread > 0 ? el('span', { key: 'b', className: 'hgt-count' }, String(unread)) : null
                 ])
@@ -727,8 +765,26 @@ function AppIcon({ name }) {
   }
 }
 
+/** Redesign: every plugin page on the app's rail (each plugin's `sidebar.nav` button), read from the
+ *  rail itself so any plugin lands here with no setup. Opening one presses its own rail button, so
+ *  the app does the navigation. Agent Deck's own button stays on the rail. */
+const RAIL_PLUGINS = '[data-slot=rail-plugins]'
+const OWN_RAIL_LABEL = 'Agent Deck'
+function railPages() {
+  try {
+    if (document.documentElement.dataset.shell !== 'portal') return []
+    return [...document.querySelectorAll(`${RAIL_PLUGINS} button[aria-label]`)]
+      .map(b => ({ button: b, label: (b.getAttribute('aria-label') || '').trim(), active: b.getAttribute('aria-current') === 'page', icon: b.querySelector('svg, .codicon, [class*=codicon]')?.outerHTML || '' }))
+      .filter(p => p.label && p.label !== OWN_RAIL_LABEL)
+  } catch {
+    return []
+  }
+}
+const RAIL_TUCK_CSS = `html[data-shell=portal] ${RAIL_PLUGINS} > :not([aria-label="${OWN_RAIL_LABEL}"]):not(:has([aria-label="${OWN_RAIL_LABEL}"])){display:none!important}`
+
 function AppsMenu({ m, s }) {
   const tabs = sidebarTabs()
+  const rail = railPages()
   const here = (() => {
     try {
       return window.location.hash.replace(/^#/, '') || '/'
@@ -736,13 +792,20 @@ function AppsMenu({ m, s }) {
       return '/'
     }
   })()
-  const provided = providedApps()
-  const saved = s.prefs.apps.filter(a => !provided.some(p => p.path === a.path))
+  const railLabels = new Set(rail.map(r => r.label.toLowerCase()))
+  const provided = providedApps().filter(p => !railLabels.has(p.label.toLowerCase()))
+  const saved = s.prefs.apps.filter(a => !provided.some(p => p.path === a.path) && !railLabels.has(a.label.toLowerCase()))
   const canAdd = C.isPagePath(here) && !s.prefs.apps.some(a => a.path === here) && !provided.some(p => p.path === here)
   return els('div', { className: 'hgt-pop hgt-appspop', role: 'menu', 'aria-label': 'Apps' }, [
     tabs.length ? el('div', { key: 'tc', className: 'hgt-cap hgt-pad-cap' }, 'Sidebar tabs') : null,
     ...tabs.map(t => els('button', { key: 't' + t.id, type: 'button', role: 'menuitem', className: 'hgt-menuitem', onClick: () => m.openTab(t.id) }, [jsx(AppIcon, { key: 'i', name: 'layout-sidebar-left' }), el('span', { key: 'l' }, t.label)])),
     el('div', { key: 'pc', className: 'hgt-cap hgt-pad-cap' }, 'Pages'),
+    ...rail.map(page =>
+      els('button', { key: 'r' + page.label, type: 'button', role: 'menuitem', className: cx('hgt-menuitem', page.active && 'is-current'), 'aria-current': page.active ? 'page' : undefined, onClick: () => m.openRailPage(page.button) }, [
+        page.icon ? el('span', { key: 'i', className: 'hgt-appicon', 'aria-hidden': true, dangerouslySetInnerHTML: { __html: page.icon } }) : jsx(AppIcon, { key: 'i', name: 'plug' }),
+        el('span', { key: 'l' }, page.label)
+      ])
+    ),
     ...provided.map(app =>
       els('button', { key: 'g' + app.path, type: 'button', role: 'menuitem', className: 'hgt-menuitem', onClick: () => m.go(app.path) }, [jsx(AppIcon, { key: 'i', name: app.codicon }), el('span', { key: 'l' }, app.label)])
     ),
@@ -752,7 +815,7 @@ function AppsMenu({ m, s }) {
         el('button', { key: 'x', type: 'button', className: 'hgt-appsx', title: 'Remove from Apps', 'aria-label': `Remove ${app.label} from Apps`, onClick: () => m.removeApp(app.path) }, jsx(Icon, { name: 'x', size: 12 }))
       ])
     ),
-    provided.length || saved.length ? null : el('div', { key: 'e', className: 'hgt-muted hgt-appsempty' }, 'Open a plugin page, then add it here.'),
+    rail.length || provided.length || saved.length ? null : el('div', { key: 'e', className: 'hgt-muted hgt-appsempty' }, 'Open a plugin page, then add it here.'),
     el('div', { key: 's', className: 'hgt-sep', role: 'separator' }),
     el('button', { key: 'add', type: 'button', role: 'menuitem', className: 'hgt-menuitem', disabled: !canAdd, onClick: () => m.addCurrentPage() }, canAdd ? `Add this page: ${C.labelFor(here, document.title)}` : 'Add this page (open a page first)'),
     el('button', { key: 'mp', type: 'button', role: 'menuitem', className: 'hgt-menuitem', onClick: () => m.go('/capabilities?tab=plugins') }, 'Manage plugins')
@@ -807,6 +870,7 @@ function SearchRow({ m, s }) {
         els('button', { key: 't4', type: 'button', role: 'switch', 'aria-checked': p.pinnedChatsInList, className: 'hgt-row', onClick: () => m.setPref('pinnedChatsInList', !p.pinnedChatsInList) }, [el('span', { key: 'l' }, 'Pinned chats in the agent list'), el('span', { key: 'w', className: cx('hgt-switch', p.pinnedChatsInList && 'is-on') })]),
         // The redesign has no sidebar tab strip to tuck away.
         portal ? null : els('button', { key: 't3', type: 'button', role: 'switch', 'aria-checked': p.tuckTabs, className: 'hgt-row', onClick: () => m.setPref('tuckTabs', !p.tuckTabs) }, [el('span', { key: 'l' }, 'Open sidebar tabs from Go-To'), el('span', { key: 'w', className: cx('hgt-switch', p.tuckTabs && 'is-on') })]),
+        portal ? els('button', { key: 't5', type: 'button', role: 'switch', 'aria-checked': p.appsFromRail, className: 'hgt-row', onClick: () => m.setPref('appsFromRail', !p.appsFromRail) }, [el('span', { key: 'l' }, 'Move plugin pages into Apps'), el('span', { key: 'w', className: cx('hgt-switch', p.appsFromRail && 'is-on') })]) : null,
         els('button', { key: 't2', type: 'button', role: 'switch', 'aria-checked': p.tuckNav, className: 'hgt-row', onClick: () => m.setPref('tuckNav', !p.tuckNav) }, [el('span', { key: 'l' }, 'Move Library, Routines, Connections into Go-To'), el('span', { key: 'w', className: cx('hgt-switch', p.tuckNav && 'is-on') })]),
         el('button', { key: 'e', type: 'button', className: 'hgt-row', onClick: () => m.setEdit(true) }, 'Reorder agents and sections…'),
         el('div', { key: 'y', className: 'hgt-sep' }),
@@ -1304,6 +1368,8 @@ const CSS = `
 .hgt-appicon{display:inline-grid;place-items:center;width:16px;margin-right:8px;flex:none;color:var(--ui-text-secondary)}
 .hgt-appsempty{padding:4px 9px 6px;font-size:12px}
 .hgt-menuitem[disabled]{opacity:.45;cursor:default}
+.hgt-menuitem.is-current{background:var(--ui-row-active-background,var(--ui-selection-background))}
+.hgt-appicon svg{width:16px;height:16px}
 .hgt-menuitem[disabled]:hover{background:none}
 .hgt-bellpop{left:10px;right:10px;top:calc(100% - 4px);max-width:340px;margin-left:auto}
 .hgt-pophead{display:flex;align-items:center;padding:4px 6px 8px}
@@ -1413,7 +1479,7 @@ export default {
   id: PLUGIN_ID,
   name: 'Agent Deck',
   description: 'Agent Deck, by Atlas Omnia: an agent-first sidebar with your agents, each agent’s bot chat and chats, pinned chats, and Go-To and Apps menus.',
-  version: '0.3.0',
+  version: '0.3.1',
   defaultEnabled: true,
   register(ctx) {
     try {
@@ -1450,9 +1516,30 @@ export default {
     }
     syncChatsPane()
     const offChats = model.subscribe(syncChatsPane)
+    // Plugin pages leave the redesign's rail for Apps. A page-level style (not inside the pane), so
+    // the rail stays tidy while the app's own Chats list is showing too; removed with the plugin.
+    let railStyle = null
+    const syncRail = () => {
+      const want = model.getSnapshot().prefs.appsFromRail
+      try {
+        if (want && !railStyle) {
+          railStyle = document.createElement('style')
+          railStyle.dataset.hgt = 'rail-apps'
+          railStyle.textContent = RAIL_TUCK_CSS
+          document.head.appendChild(railStyle)
+        } else if (!want && railStyle) {
+          railStyle.remove()
+          railStyle = null
+        }
+      } catch {}
+    }
+    syncRail()
+    const offRail = model.subscribe(syncRail)
     ctx.onDispose?.(() => {
       offChats()
+      offRail()
       chatsDispose?.()
+      railStyle?.remove()
     })
     // A permanent way back to the agents from anywhere (Go-To > All chats included): an "Agent Deck"
     // button on the redesign's rail (a nav row in classic's Chats list). Its page only brings the

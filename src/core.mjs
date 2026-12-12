@@ -8,6 +8,7 @@ export const SHOWS = Object.freeze(['all', 'new', 'working', 'needs'])
 export const SORTS = Object.freeze(['manual', 'recent', 'name'])
 export const TUCKED_NAV_IDS = Object.freeze(['connections', 'artifacts', 'cron'])
 const MAX_PINNED_CHATS = 50
+const MAX_PIN_EDITS = 200
 
 const str = v => (typeof v === 'string' ? v.trim() : '')
 const isRecord = v => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
@@ -40,6 +41,11 @@ export function defaultPrefs(now = 0) {
     pinnedChatsOpen: true,
     // Concept C: the agent column lists agents only; each agent's pins sit above its own chats.
     pinnedChatsInList: false,
+    // Pins and unpins made here that Hermes has not confirmed yet (see applyPinEdits).
+    pinEdits: {},
+    pinEditsAt: 0,
+    // Redesign: plugin pages leave the rail and are listed in Apps.
+    appsFromRail: true,
     apps: [],
     tuckNav: true,
     tuckTabs: true,
@@ -90,6 +96,9 @@ export function normalizePrefs(raw, now = 0) {
     sort: pick(raw.sort, SORTS, base.sort),
     pinnedChatsOpen: raw.pinnedChatsOpen !== false,
     pinnedChatsInList: raw.pinnedChatsInList === true,
+    pinEdits: normalizePinEdits(raw.pinEdits),
+    pinEditsAt: finite(raw.pinEditsAt) ?? 0,
+    appsFromRail: raw.appsFromRail !== false,
     apps: normalizeApps(raw.apps),
     tuckNav: raw.tuckNav !== false,
     tuckTabs: raw.tuckTabs !== false,
@@ -241,6 +250,80 @@ export function togglePinChat(prefs, chat) {
     ...prefs,
     pinnedChats: [...prefs.pinnedChats, { sessionId, agentKey: chat.agentKey, title: str(chat.title).slice(0, 200) }]
   }
+}
+
+// ── pin edits ────────────────────────────────────────────────────────────────
+// Hermes's pin flag lives in each agent's own history. The app can only write it for chats of the
+// window's own agent, so a pin or unpin made here on another agent's chat would be undone by the next
+// read. Agent Deck therefore remembers each pin/unpin until Hermes reports the same value.
+
+export function normalizePinEdits(raw) {
+  const out = {}
+  if (!isRecord(raw)) return out
+  const rows = Object.entries(raw)
+    .filter(([id, e]) => str(id) && isRecord(e) && typeof e.pinned === 'boolean')
+    .sort((a, b) => (finite(b[1].at) ?? 0) - (finite(a[1].at) ?? 0))
+    .slice(0, MAX_PIN_EDITS)
+  for (const [id, e] of rows) {
+    const agentKey = parseAgentKey(e.agentKey) ? e.agentKey : ''
+    if (e.pinned && !agentKey) continue
+    out[str(id)] = { pinned: e.pinned, agentKey, title: str(e.title).slice(0, 200), at: finite(e.at) ?? 0 }
+  }
+  return out
+}
+
+/** Record that the user pinned (true) or unpinned (false) a chat here. */
+export function setPinEdit(prefs, chat, pinned, now = 0) {
+  const sessionId = str(chat?.sessionId)
+  if (!sessionId) return prefs
+  const edits = { ...prefs.pinEdits, [sessionId]: { pinned: Boolean(pinned), agentKey: str(chat.agentKey), title: str(chat.title).slice(0, 200), at: now } }
+  return { ...prefs, pinEdits: normalizePinEdits(edits), pinEditsAt: now }
+}
+
+/** Before saving: if storage holds a newer edit list (written by another copy of the plugin), keep
+ *  that list instead of this copy's older one. */
+export function adoptNewerPinEdits(prefs, stored) {
+  if (!stored || !((stored.pinEditsAt ?? 0) > (prefs.pinEditsAt ?? 0))) return prefs
+  return { ...prefs, pinEdits: stored.pinEdits, pinEditsAt: stored.pinEditsAt }
+}
+
+/** Combine two sets of edits (say, this window's and what another instance just saved): per chat
+ *  the newer edit wins, so one instance's stale copy can't wipe a pin or unpin made in the other. */
+export function mergePinEdits(a, b) {
+  const out = { ...(isRecord(a) ? a : {}) }
+  for (const [id, e] of Object.entries(isRecord(b) ? b : {})) if (!out[id] || (finite(e.at) ?? 0) >= (finite(out[id].at) ?? 0)) out[id] = e
+  return normalizePinEdits(out)
+}
+
+/** Hermes's pins with the user's unconfirmed pins and unpins applied on top. */
+export function applyPinEdits(hostPins, edits) {
+  if (!Array.isArray(hostPins)) return hostPins
+  const e = isRecord(edits) ? edits : {}
+  const out = hostPins.filter(p => e[p.sessionId]?.pinned !== false)
+  for (const [sessionId, edit] of Object.entries(e)) {
+    if (edit.pinned && !out.some(p => p.sessionId === sessionId)) out.push({ sessionId, agentKey: edit.agentKey, title: edit.title, at: edit.at })
+  }
+  return out
+}
+
+/** Drop edits Hermes has agreed with for a while. Only agents whose history was actually read count.
+ *  Hermes can briefly agree and then put an old pin back (the app re-saves an older pin list when it
+ *  starts), so an edit is kept for `keepFor` seconds even when Hermes agrees. */
+export const PIN_EDIT_KEEP = 14 * 86400
+export function settlePinEdits(edits, hostPins, readAgentKeys, now = Infinity, keepFor = PIN_EDIT_KEEP) {
+  const e = isRecord(edits) ? edits : {}
+  const read = new Set(readAgentKeys || [])
+  const pinnedIds = new Set((hostPins || []).map(p => p.sessionId))
+  const owner = new Map((hostPins || []).map(p => [p.sessionId, p.agentKey]))
+  let changed = false
+  const out = {}
+  for (const [id, edit] of Object.entries(e)) {
+    const agent = edit.agentKey || owner.get(id)
+    const agrees = agent && read.has(agent) && pinnedIds.has(id) === edit.pinned && now - (edit.at ?? 0) >= keepFor
+    if (agrees) changed = true
+    else out[id] = edit
+  }
+  return changed ? out : e
 }
 
 export function stepPinnedChat(prefs, sessionId, delta) {
