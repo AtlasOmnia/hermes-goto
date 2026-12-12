@@ -1,0 +1,17 @@
+{
+  "name": "hermes-goto",
+  "version": "0.3.9",
+  "description": "Hermes Go-To, by Atlas Omnia: an agent-first sidebar plugin for classic Hermes Agent Desktop",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "build": "node scripts/build.mjs",
+    "check": "node scripts/build.mjs && node --check desktop/plugin.js && git diff --exit-code desktop/plugin.js",
+    "demo": "node scripts/serve-demo.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
