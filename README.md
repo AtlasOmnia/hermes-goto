@@ -9,8 +9,8 @@ Hermes Market, Library, Routines, Settings) live in one **Go-To** menu, and plug
 **Apps** menu beside it, so the window stays usable in landscape and on small screens.
 
 In the **redesigned interface** the agent list sits in the app's own left menu, under its buttons,
-and is drawn in the redesign's style. Folding that menu leaves just the agents' avatars. In the
-**classic** interface Agent Deck is the sidebar, with the agents and an agent's chats side by side.
+and is drawn in the redesign's style; Go-To and Apps head the chats column beside it. Folding the
+menu leaves just the agents' avatars. In the **classic** interface Agent Deck is the sidebar, with the agents and an agent's chats side by side.
 
 ![Agent Deck in the redesigned interface: agents in the left menu, the selected agent's chats, and the conversation](docs/images/overview-redesign.png)
 

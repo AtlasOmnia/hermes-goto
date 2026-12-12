@@ -705,7 +705,7 @@ function popAt(anchorRef, on) {
   return { position: 'fixed', top, left: Math.round(r.left), right: 'auto', zIndex: 60, maxHeight: Math.max(160, window.innerHeight - top - 12), overflowY: 'auto' }
 }
 
-function Header({ m, s, rail = false }) {
+function Header({ m, s, rail = false, tools = !rail }) {
   const headRef = useRef(null)
   const tucked = s.prefs.tuckTabs && !IS_NATIVE && !rail
   const pad = useTitlebarClearance(headRef, tucked)
@@ -731,7 +731,7 @@ function Header({ m, s, rail = false }) {
       els('button', { key: 'b', type: 'button', className: 'hgt-goto hgt-apps', 'aria-haspopup': 'menu', 'aria-expanded': s.menu === 'apps', onClick: () => m.setMenu('apps') }, [jsx(Icon, { key: 'i', name: 'grid', size: 14 }), el('span', { key: 't' }, 'Apps')]),
       s.menu === 'apps' && jsx(AppsMenu, { key: 'm', m, s, style: popAt(appsRef, rail) })
     ]),
-    rail ? null : jsx(HeaderTools, { key: 'tools', m, s, bellRef, unread })
+    tools ? jsx(HeaderTools, { key: 'tools', m, s, bellRef, unread }) : null
   ])
 }
 
@@ -1252,7 +1252,7 @@ function RailAgents({ m }) {
   const s = { ...s0, wide: true, rail: true }
   return el('div', { ref: holder, hidden: true }, el('div', { ref: node, className: cx('hgt-root hgt-rail', `hgt-d-${s.prefs.density}`, s.railCollapsed && 'is-collapsed', s.edit && 'is-editing') },
     want && s0.railMounted
-      ? [el('style', { key: 'css' }, CSS), jsx(Header, { key: 'h', m, s, rail: true }), jsx(SearchRow, { key: 's', m, s }), jsx(AgentList, { key: 'l', m, s })]
+      ? [el('style', { key: 'css' }, CSS), jsx(SearchRow, { key: 's', m, s }), jsx(AgentList, { key: 'l', m, s })]
       : null))
 }
 
@@ -1292,6 +1292,8 @@ function Root({ m }) {
     return els('div', { ref: attach, className: cx('hgt-root hgt-chatsonly', densityClass), 'data-hgt-layout': 'rail' }, [
       el('style', { key: 'css' }, CSS),
       s.prefs.tuckTabs ? el('style', { key: 'tuck' }, TUCK_CSS) : null,
+      // Go-To and Apps head the chats column, so the left menu keeps its room for the agents.
+      jsx(Header, { key: 'h', m, s, tools: false }),
       jsx(AgentColumn, { key: 'c', m, s: { ...s, wide: true }, column: true, tools: true })
     ])
   }
@@ -1447,7 +1449,11 @@ ${R} .hgt-sub{display:none}
 ${R}.is-collapsed .hgt-top,${R}.is-collapsed .hgt-searchrow,${R}.is-collapsed .hgt-sechead,${R}.is-collapsed .hgt-meta,${R}.is-collapsed .hgt-right,${R}.is-collapsed .hgt-note-line,${R}.is-collapsed .hgt-editbar{display:none}
 ${R}.is-collapsed .hgt-agent{justify-content:center;padding:6px 0}
 ${R}.is-collapsed .hgt-scroll{padding-top:6px}
-html[data-shell=portal] .hgt-chatsonly .hgt-scroll{padding-top:10px}
+html[data-shell=portal] .hgt-chatsonly .hgt-scroll{padding-top:2px}
+html[data-shell=portal] .hgt-chatsonly .hgt-top{padding:10px var(--portal-sidebar-gutter,8px) 8px}
+html[data-shell=portal] .hgt-chatsonly .hgt-top > div{flex:1;min-width:0}
+html[data-shell=portal] .hgt-chatsonly .hgt-goto{width:100%;justify-content:center}
+${R} .hgt-searchrow{padding-top:2px}
 html[data-shell=portal] .hgt-chatsonly .hgt-searchrow{padding:0 0 8px;gap:2px}
 .hgt-chatsonly .hgt-searchrow .hgt-search{flex:1 1 auto}
 `
@@ -1599,7 +1605,7 @@ export default {
   id: PLUGIN_ID,
   name: 'Agent Deck',
   description: 'Agent Deck, by Atlas Omnia: an agent-first sidebar with your agents, each agent’s main chat and chats, and Go-To and Apps menus.',
-  version: '0.3.3',
+  version: '0.3.4',
   defaultEnabled: true,
   register(ctx) {
     try {
