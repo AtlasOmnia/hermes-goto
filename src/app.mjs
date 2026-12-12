@@ -736,9 +736,9 @@ function Header({ m, s, rail = false }) {
 }
 
 /** Bell (scheduled reports) and New chat. */
-function HeaderTools({ m, s, bellRef, unread }) {
+function HeaderTools({ m, s, bellRef, unread, inline = false }) {
   return el(Fragment, null, [
-    el('div', { key: 'sp', className: 'hgt-spacer' }),
+    inline ? null : el('div', { key: 'sp', className: 'hgt-spacer' }),
     els('div', { key: 'bell', ref: bellRef }, [
       els('button', { key: 'b', type: 'button', className: 'hgt-icon', title: 'Scheduled reports', 'aria-label': `Scheduled reports, ${unread} unread`, 'aria-haspopup': 'dialog', 'aria-expanded': s.menu === 'bell', onClick: () => { m.setMenu('bell'); if (s.menu !== 'bell') void m.refreshInbox() } }, [
         jsx(Icon, { key: 'i', name: 'bell' }),
@@ -750,10 +750,10 @@ function HeaderTools({ m, s, bellRef, unread }) {
   ])
 }
 
-/** Top of the chats column when the agent list lives in the left menu: bell and New chat. */
-function ChatsTop({ m, s }) {
+/** Bell and New chat in the chats column's search row, when the agent list lives in the left menu. */
+function ChatTools({ m, s }) {
   const bellRef = useOutside(s.menu === 'bell', m.closeMenu)
-  return el('div', { className: 'hgt-top' }, jsx(HeaderTools, { m, s, bellRef, unread: s.inbox.unread }))
+  return el(Fragment, null, jsx(HeaderTools, { m, s, bellRef, unread: s.inbox.unread, inline: true }))
 }
 
 /** Apps: the other sidebar tabs (Bots and other plugin panes), the plugin pages the user saved, and
@@ -1138,7 +1138,7 @@ function ChatRow({ m, s, agent, row }) {
   ])
 }
 
-function AgentColumn({ m, s, column }) {
+function AgentColumn({ m, s, column, tools = false }) {
   const agent = s.agents.find(a => a.key === s.selected)
   if (!agent) return el('div', { className: 'hgt-muted hgt-pad' }, 'Pick an agent to see its chats.')
   const data = s.sessions[agent.key] || { status: 'loading', rows: [] }
@@ -1151,9 +1151,10 @@ function AgentColumn({ m, s, column }) {
   const live = s.live[agent.key]
   return els('div', { className: 'hgt-scroll' }, [
     column ? null : els('button', { key: 'back', type: 'button', className: 'hgt-back', 'data-hgt-back': '', onClick: () => m.back() }, [jsx(Icon, { key: 'i', name: 'back', size: 14 }), 'All agents']),
-    els('div', { key: 'cs', className: 'hgt-searchrow' }, [
-      els('label', { key: 's', className: 'hgt-search' }, [jsx(Icon, { key: 'i', name: 'search', size: 14 }), el('input', { key: 'q', value: s.chatQuery, placeholder: `Search ${agent.name}’s chats`, 'aria-label': `Search ${agent.name}’s chats`, onChange: e => m.setChatQuery(e.target.value) })]),
-      el('button', { key: 'r', type: 'button', className: 'hgt-icon', title: `Mark ${agent.name} read`, 'aria-label': `Mark ${agent.name} read`, onClick: () => m.markAgentRead(agent.key) }, jsx(Icon, { name: 'checks' }))
+    els('div', { key: 'cs', className: cx('hgt-searchrow', tools && 'hgt-rel') }, [
+      els('label', { key: 's', className: 'hgt-search' }, [jsx(Icon, { key: 'i', name: 'search', size: 14 }), el('input', { key: 'q', value: s.chatQuery, placeholder: tools ? 'Search chats' : `Search ${agent.name}’s chats`, 'aria-label': `Search ${agent.name}’s chats`, onChange: e => m.setChatQuery(e.target.value) })]),
+      el('button', { key: 'r', type: 'button', className: 'hgt-icon', title: `Mark ${agent.name} read`, 'aria-label': `Mark ${agent.name} read`, onClick: () => m.markAgentRead(agent.key) }, jsx(Icon, { name: 'checks' })),
+      tools ? jsx(ChatTools, { key: 't', m, s }) : null
     ]),
     els('div', { key: 'card', className: cx('hgt-card', onBot && 'is-on'), role: 'button', tabIndex: 0, title: agent.description || undefined, 'aria-label': `${agent.name} main chat`, 'aria-current': onBot ? 'true' : undefined, onClick: () => m.openBot(agent.key), onKeyDown: e => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), m.openBot(agent.key)) }, [
       els('div', { key: 'r', className: 'hgt-cardrow' }, [
@@ -1291,8 +1292,7 @@ function Root({ m }) {
     return els('div', { ref: attach, className: cx('hgt-root hgt-chatsonly', densityClass), 'data-hgt-layout': 'rail' }, [
       el('style', { key: 'css' }, CSS),
       s.prefs.tuckTabs ? el('style', { key: 'tuck' }, TUCK_CSS) : null,
-      jsx(ChatsTop, { key: 't', m, s }),
-      jsx(AgentColumn, { key: 'c', m, s: { ...s, wide: true }, column: true })
+      jsx(AgentColumn, { key: 'c', m, s: { ...s, wide: true }, column: true, tools: true })
     ])
   }
   let body
@@ -1447,7 +1447,9 @@ ${R} .hgt-sub{display:none}
 ${R}.is-collapsed .hgt-top,${R}.is-collapsed .hgt-searchrow,${R}.is-collapsed .hgt-sechead,${R}.is-collapsed .hgt-meta,${R}.is-collapsed .hgt-right,${R}.is-collapsed .hgt-note-line,${R}.is-collapsed .hgt-editbar{display:none}
 ${R}.is-collapsed .hgt-agent{justify-content:center;padding:6px 0}
 ${R}.is-collapsed .hgt-scroll{padding-top:6px}
-html[data-shell=portal] .hgt-chatsonly .hgt-top{padding-bottom:4px}
+html[data-shell=portal] .hgt-chatsonly .hgt-scroll{padding-top:10px}
+html[data-shell=portal] .hgt-chatsonly .hgt-searchrow{padding:0 0 8px;gap:2px}
+.hgt-chatsonly .hgt-searchrow .hgt-search{flex:1 1 auto}
 `
 
 const CSS = `
@@ -1597,7 +1599,7 @@ export default {
   id: PLUGIN_ID,
   name: 'Agent Deck',
   description: 'Agent Deck, by Atlas Omnia: an agent-first sidebar with your agents, each agent’s main chat and chats, and Go-To and Apps menus.',
-  version: '0.3.2',
+  version: '0.3.3',
   defaultEnabled: true,
   register(ctx) {
     try {
