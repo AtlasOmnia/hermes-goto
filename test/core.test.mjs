@@ -264,3 +264,28 @@ test('labelFor falls back to the route when the title is just Hermes', () => {
   assert.equal(C.labelFor('/calendar', 'Calendar · Hermes'), 'Calendar')
   assert.equal(C.pathLabel('/capabilities?tab=plugins'), 'Capabilities')
 })
+
+test('pinned chats leave the agent list by default (Concept C) and come back only on request', () => {
+  assert.equal(C.defaultPrefs(0).pinnedChatsInList, false)
+  assert.equal(C.normalizePrefs({ version: 1 }, 0).pinnedChatsInList, false)
+  assert.equal(C.normalizePrefs({ version: 1, pinnedChatsInList: true }, 0).pinnedChatsInList, true)
+  assert.equal(C.normalizePrefs({ version: 1, pinnedChatsInList: 'yes' }, 0).pinnedChatsInList, false)
+})
+
+test('chatsColumnFits keeps the conversation at least the minimum wide', () => {
+  const at = (viewport, left, agentsWidth = 340) => C.chatsColumnFits({ viewport, left, agentsWidth })
+  // Redesign with its rail expanded (200): three columns at 1440, one at 1280 and 1024.
+  assert.equal(at(1440, 200), true)
+  assert.equal(at(1280, 200), false)
+  assert.equal(at(1024, 200), false)
+  // Rail collapsed (80): three columns from 1280.
+  assert.equal(at(1280, 80), true)
+  assert.equal(at(1279, 80), false)
+  // Classic (no rail, 320 list): three columns from 1180.
+  assert.equal(at(1180, 0, 320), true)
+  assert.equal(at(1179, 0, 320), false)
+  // Unknown measurements keep the current answer.
+  assert.equal(C.chatsColumnFits({ viewport: 1440, left: 0, agentsWidth: 0 }, false), false)
+  assert.equal(C.chatsColumnFits({ viewport: NaN, left: 0, agentsWidth: 300 }, true), true)
+  assert.equal(C.chatsColumnFits({ viewport: 1000, left: 0, agentsWidth: 300, chatsWidth: 300, minConversation: 400 }), true)
+})

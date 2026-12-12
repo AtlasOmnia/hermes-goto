@@ -8,6 +8,10 @@ then the conversation. Hermes's own places (All chats, Inbox, Connections, Herme
 Routines, Settings) live in one **Go-To** menu, and plugins live in an **Apps** menu beside it,
 so the sidebar stays usable in landscape and on small windows.
 
+Works in both the **redesigned interface** (drawn with its own look) and the **classic** one.
+When the window is too narrow for three columns, the agents and an agent's chats share one
+column: click an agent to see its chats, and *All agents* goes back.
+
 ![Agent Deck: agents, the selected agent's chats, and the conversation](docs/images/overview-light.png)
 
 <sub>Screenshots show made-up sample agents. They are the real plugin rendered by `npm run demo`.</sub>
@@ -28,25 +32,30 @@ so the sidebar stays usable in landscape and on small windows.
 
 - **Agent list**: every agent on the connection, with avatars, a "new activity" dot,
   a working spinner, and a "needs you" marker.
-- **Chats column**: the selected agent's bot card (one click back to its main chat), New chat,
-  Settings, and its chats grouped Today / Yesterday / This week / Earlier. Searchable.
-  Turn off *Chats in their own column* to get a two-column layout where clicking an agent
-  slides to its chats instead.
-- **Pinned chats** are Hermes's own pins (the same ones the classic Chats list shows), from every
-  agent, as one compact line each in every row density. They open in place without leaving the
-  agent list. Pin or unpin from any chat row.
+- **Chats column**: the selected agent's card with **Main chat** (one click back to it), New chat,
+  Settings, its pinned chats, then its chats grouped Today / Yesterday / This week / Earlier.
+  Searchable.
+- **Fits the window**: the chats get their own column only while the conversation keeps at least
+  560 px. Below that, clicking an agent slides to its chats in the same column. Turn off
+  *Chats in their own column* to always use one column.
+- **Pinned chats** are Hermes's own pins (the same ones the Chats list shows). Each agent's pins
+  sit above its chats. Turn on *Pinned chats in the agent list* in the filter menu to also list
+  every pin at the top of the agent list. Pin or unpin from any chat row.
 - **Pinned agents**: right-click an agent (or drag it) to pin it.
 - **Reorder** agents, pinned chats and whole sections: drag, the arrow buttons in
-  *Reorder* mode, or Alt+Up / Alt+Down on a focused agent.
+  *Reorder* mode, or Alt+Up / Alt+Down on a focused agent. Up / Down / Home / End move between
+  agents.
+- **Agent Deck button**: a button on the redesign's rail (a row in classic's Chats list) brings
+  the agent list back from anywhere, including Go-To > *All chats*.
 - **Filter and view** (funnel button): show All / New / Working / Needs you; sort by
   My order / Recent / A-Z; Compact, Comfortable (default) or Detailed rows.
 - **Apps menu** for plugins: every other sidebar tab (such as Bots) is listed there, plus the
   plugin pages you save with *Add this page* (open the page, then pick it from Apps; remove with x).
   Plugins can't list each other's pages, so pages are added this way. *Manage plugins* opens
   Capabilities > Plugins.
-- **Tucked tab strip**: the sidebar's tab strip is hidden while the agent list is showing; opening
-  another tab from Apps or Go-To brings it back, so the Agents tab is one click away. Turn off
-  *Open sidebar tabs from Go-To* in the filter menu to keep the strip.
+- **Tucked tab strip** (classic): the sidebar's tab strip is hidden while the agent list is
+  showing; opening another tab from Apps or Go-To brings it back, so the Agents tab is one click
+  away. Turn off *Open sidebar tabs from Go-To* in the filter menu to keep the strip.
 - **Bell**: unread count from the scheduled-reports Inbox, with a quick list and
   *Mark all read*.
 - **Mark all read** (double check) clears the new-activity dots.
@@ -54,9 +63,13 @@ so the sidebar stays usable in landscape and on small windows.
 
 ## Requirements
 
-- Hermes Desktop **0.23.6 or newer** (tested on 0.23.6).
-- The **classic** interface. In **Settings > Appearance**, turn **Redesigned interface** off.
-  The redesigned interface draws its own sidebar and does not show this plugin's pane yet.
+- Hermes Desktop **0.23.6 or newer**. Classic was tested on 0.23.6. The redesigned interface was
+  tested in the browser web view of a Hermes build from December 2026 (`28e99c8`). Older
+  redesign builds did not show plugin panes.
+- In the redesign, Agent Deck takes the place of the app's own chat list beside the rail. The
+  rail itself stays; Cmd+B (or *Hide chats*) folds Agent Deck away with that side.
+- Below 1024 px the redesign puts the side panel in a sheet: open it with *Show chats* and pick
+  its **Agents** tab. Clicking an agent there opens its chat and closes the sheet.
 
 ## Install
 

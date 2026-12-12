@@ -12,6 +12,11 @@ const FRONTED_KEY = 'fronted.v1'
 const LIST_TIMEOUT = 60000
 const RPC_TIMEOUT = 20000
 const TWO_COLUMN_MIN = 520
+// Concept C: the chats column shows only while the conversation keeps this much room; below it the
+// agent list and an agent's chats share one column (click an agent, then "All agents" to go back).
+const MIN_CONVERSATION = 560
+const DECK_PATH = '/agent-deck'
+const CHATS_WIDTH = 300
 const nowSec = () => Date.now() / 1000
 const tz = () => new Date().getTimezoneOffset()
 
@@ -48,7 +53,11 @@ function createModel(ctx) {
     focused: host?.state?.focusedStoredSessionId?.get?.() ?? null,
     chatsPane: 0,
     hostPins: null,
-    windowProfile: host?.state?.profile?.get?.() ?? ''
+    windowProfile: host?.state?.profile?.get?.() ?? '',
+    chatsFit: true,
+    // Pane visibility from the host (true until it says otherwise, so older desktops behave as before).
+    agentsOnScreen: true,
+    coreListOnScreen: false
   }
   if (firstRun) persist(state.prefs)
 
@@ -271,6 +280,10 @@ function createModel(ctx) {
     refreshRoster,
     setQuery: query => set({ query }),
     setChatsPane: w => w !== state.chatsPane && set({ chatsPane: w }),
+    setLayout(measure) {
+      const fit = C.chatsColumnFits({ ...measure, chatsWidth: CHATS_WIDTH, minConversation: MIN_CONVERSATION }, state.chatsFit)
+      if (fit !== state.chatsFit) set({ chatsFit: fit })
+    },
     setChatQuery: chatQuery => set({ chatQuery }),
     setMenu: menu => set(s => ({ menu: s.menu === menu ? null : menu })),
     closeMenu: () => state.menu && set({ menu: null }),
@@ -282,7 +295,8 @@ function createModel(ctx) {
       void loadSessions(key)
       void actions.openBot(key)
     },
-    back: () => set({ view: 'list' }),
+    back: () => set({ view: 'list', focusSelected: true }),
+    focusDone: () => state.focusSelected && set({ focusSelected: false }),
     async openBot(key) {
       const agent = agentByKey(key)
       if (!agent) return
@@ -391,6 +405,7 @@ function createModel(ctx) {
         host.revealPane?.(PANE_ID)
       } catch {}
     },
+    lastPath: () => lastPath,
     refreshInbox,
     async openInboxItem(item) {
       set({ menu: null })
@@ -413,6 +428,20 @@ function createModel(ctx) {
       }
       void refreshInbox()
     }
+  }
+
+  // The last place that is not the rail button's own page, so that page can send you back there.
+  const hashPath = () => {
+    try {
+      return decodeURIComponent(window.location.hash.replace(/^#/, '')) || '/'
+    } catch {
+      return '/'
+    }
+  }
+  let lastPath = hashPath().startsWith(DECK_PATH) ? '/' : hashPath()
+  const onHash = () => {
+    const p = hashPath()
+    if (!p.startsWith(DECK_PATH)) lastPath = p
   }
 
   // Sidebar rail: tuck Connections / Library / Routines into the Go-To menu (opt-out in the filter menu).
@@ -440,6 +469,9 @@ function createModel(ctx) {
 
   function start() {
     syncNavPrefs()
+    try {
+      window.addEventListener('hashchange', onHash)
+    } catch {}
     void refreshRoster()
     later(() => void refreshInbox(), 4000)
     every(() => void refreshRoster(), 120000)
@@ -453,6 +485,18 @@ function createModel(ctx) {
       void refreshRoster()
     })
     listen(host?.state?.connectionId, () => void refreshRoster())
+    // Which list is on screen: Agent Deck, or the app's own Chats list (Go-To > All chats).
+    if (typeof host?.paneVisibility === 'function') {
+      const watch = (id, field) => {
+        try {
+          const atom = host.paneVisibility(id)
+          set({ [field]: Boolean(atom?.get?.()) })
+          listen(atom, v => set({ [field]: Boolean(v) }))
+        } catch {}
+      }
+      watch(PANE_ID, 'agentsOnScreen')
+      watch('sessions', 'coreListOnScreen')
+    }
     if (firstRun) {
       // Show the agent list once, the first time the plugin is turned on. After that the user's
       // own choice of tab (agents or the classic Chats list) is left alone.
@@ -475,6 +519,9 @@ function createModel(ctx) {
     }
     timers.clear()
     listeners.clear()
+    try {
+      window.removeEventListener('hashchange', onHash)
+    } catch {}
     try {
       navDispose?.()
     } catch {}
@@ -508,12 +555,17 @@ function Icon({ name, size = 16 }) {
     gear: [['circle', { cx: 8, cy: 8, r: 2 }], ['path', { d: 'M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2' }]],
     chat: [['path', { d: 'M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z' }]],
     grid: [['rect', { x: 2.5, y: 2.5, width: 4.5, height: 4.5, rx: 1 }], ['rect', { x: 9, y: 2.5, width: 4.5, height: 4.5, rx: 1 }], ['rect', { x: 2.5, y: 9, width: 4.5, height: 4.5, rx: 1 }], ['rect', { x: 9, y: 9, width: 4.5, height: 4.5, rx: 1 }]],
-    x: [['path', { d: 'M4.5 4.5l7 7M11.5 4.5l-7 7' }]]
+    x: [['path', { d: 'M4.5 4.5l7 7M11.5 4.5l-7 7' }]],
+    agents: [['circle', { cx: 5.5, cy: 5.5, r: 2 }], ['circle', { cx: 11, cy: 6.5, r: 1.6 }], ['path', { d: 'M1.8 13c.4-2.3 1.9-3.6 3.7-3.6s3.3 1.3 3.7 3.6M9.6 9.9c.4-.3.9-.5 1.4-.5 1.5 0 2.6 1.1 2.9 3.1' }]]
   }
   return jsx('svg', { ...p, children: (paths[name] || []).map(([t, a], i) => jsx(t, { ...a, key: i })) })
 }
 
 function Avatar({ agent, src, size }) {
+  const portal = usePortal()
+  if (portal && typeof SDK.AgentOrb === 'function') {
+    return el('span', { className: 'hgt-av hgt-orb', 'aria-hidden': true, style: { width: size, height: size } }, jsx(SDK.AgentOrb, { profile: agent.profile, connectionId: agent.connectionId, size }))
+  }
   const color = (() => {
     try {
       return SDK.profileColor?.(agent.profile) || 'var(--ui-accent)'
@@ -524,6 +576,9 @@ function Avatar({ agent, src, size }) {
   if (src) return jsx('img', { className: 'hgt-av', src, alt: '', style: { width: size, height: size } })
   return jsx('span', { className: 'hgt-av hgt-av-text', 'aria-hidden': true, style: { width: size, height: size, color, background: `color-mix(in srgb, ${color} 18%, transparent)`, fontSize: Math.max(9, Math.round(size * 0.4)) }, children: C.initials(agent.name) })
 }
+
+/** True in the redesigned interface. Feature-detected: older desktops have no redesign. */
+const usePortal = typeof SDK.usePortalShell === 'function' ? () => Boolean(SDK.usePortalShell()) : () => false
 
 function useOutside(open, onClose) {
   const ref = useRef(null)
@@ -567,10 +622,9 @@ function useWidth() {
 // ── header: Go-To menu, bell, new chat ───────────────────────────────────────
 
 const GOTO_ITEMS = [
-  { label: 'Agents (this list)', action: 'agents' },
   { label: 'All chats', path: 'chats' },
   { label: 'Inbox', path: '/inbox', badge: 'inbox' },
-  { label: 'Agents page', path: '/profiles' },
+  { label: 'Manage agents', path: '/profiles' },
   { label: 'Connections', path: '/connections' },
   { label: 'Hermes Market', path: '/capabilities' },
   { label: 'Library', path: '/artifacts' },
@@ -733,6 +787,7 @@ function Seg({ name, value, onPick }) {
 
 function SearchRow({ m, s }) {
   const ref = useOutside(s.menu === 'filter', m.closeMenu)
+  const portal = usePortal()
   const p = s.prefs
   const filtered = p.show !== 'all' || p.sort !== 'manual'
   return els('div', { className: 'hgt-searchrow hgt-rel', ref }, [
@@ -749,7 +804,9 @@ function SearchRow({ m, s }) {
         jsx(Seg, { key: 's3', name: 'density', value: p.density, onPick: v => m.setDensity(v) }),
         el('div', { key: 'x', className: 'hgt-sep' }),
         els('button', { key: 't1', type: 'button', role: 'switch', 'aria-checked': p.twoColumn, className: 'hgt-row', onClick: () => m.setPref('twoColumn', !p.twoColumn) }, [el('span', { key: 'l' }, 'Chats in their own column'), el('span', { key: 'w', className: cx('hgt-switch', p.twoColumn && 'is-on') })]),
-        els('button', { key: 't3', type: 'button', role: 'switch', 'aria-checked': p.tuckTabs, className: 'hgt-row', onClick: () => m.setPref('tuckTabs', !p.tuckTabs) }, [el('span', { key: 'l' }, 'Open sidebar tabs from Go-To'), el('span', { key: 'w', className: cx('hgt-switch', p.tuckTabs && 'is-on') })]),
+        els('button', { key: 't4', type: 'button', role: 'switch', 'aria-checked': p.pinnedChatsInList, className: 'hgt-row', onClick: () => m.setPref('pinnedChatsInList', !p.pinnedChatsInList) }, [el('span', { key: 'l' }, 'Pinned chats in the agent list'), el('span', { key: 'w', className: cx('hgt-switch', p.pinnedChatsInList && 'is-on') })]),
+        // The redesign has no sidebar tab strip to tuck away.
+        portal ? null : els('button', { key: 't3', type: 'button', role: 'switch', 'aria-checked': p.tuckTabs, className: 'hgt-row', onClick: () => m.setPref('tuckTabs', !p.tuckTabs) }, [el('span', { key: 'l' }, 'Open sidebar tabs from Go-To'), el('span', { key: 'w', className: cx('hgt-switch', p.tuckTabs && 'is-on') })]),
         els('button', { key: 't2', type: 'button', role: 'switch', 'aria-checked': p.tuckNav, className: 'hgt-row', onClick: () => m.setPref('tuckNav', !p.tuckNav) }, [el('span', { key: 'l' }, 'Move Library, Routines, Connections into Go-To'), el('span', { key: 'w', className: cx('hgt-switch', p.tuckNav && 'is-on') })]),
         el('button', { key: 'e', type: 'button', className: 'hgt-row', onClick: () => m.setEdit(true) }, 'Reorder agents and sections…'),
         el('div', { key: 'y', className: 'hgt-sep' }),
@@ -813,6 +870,23 @@ function useDrag(m) {
   return { start, over, drop, end, markOf }
 }
 
+/** Arrow keys, Home and End move between agent rows (Alt+arrows still reorder). */
+function moveFocus(e) {
+  if (e.altKey || e.metaKey || e.ctrlKey || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
+  const here = e.target.closest?.('.hgt-agent:not(.hgt-pchat)')
+  if (!here) return
+  const rows = [...e.currentTarget.querySelectorAll('.hgt-agent:not(.hgt-pchat)')]
+  const i = rows.indexOf(here)
+  const j = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : i + (e.key === 'ArrowDown' ? 1 : -1)
+  const next = rows[Math.max(0, Math.min(rows.length - 1, j))]
+  if (!next || next === here) return
+  e.preventDefault()
+  next.focus()
+  next.scrollIntoView?.({ block: 'nearest' })
+}
+
+const liveWord = live => (live === 'working' ? 'Working' : live === 'needs' ? 'Needs you' : '')
+
 function AgentRow({ m, s, agent, section, index, count, dnd, nextId }) {
   const p = s.prefs
   const live = s.live[agent.key]
@@ -831,6 +905,7 @@ function AgentRow({ m, s, agent, section, index, count, dnd, nextId }) {
   }, [
     els('button', {
       key: 'b', type: 'button', className: cx('hgt-agent', selected && 'is-selected'), title: hint, 'aria-current': selected ? 'true' : undefined,
+      'aria-label': [agent.name, liveWord(live), fresh ? 'New activity' : '', age].filter(Boolean).join(', '),
       onClick: () => !s.edit && m.selectAgent(agent.key, s.wide),
       onKeyDown: e => {
         if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
@@ -888,12 +963,20 @@ function PinnedChatRow({ m, s, chat, index, count, dnd, nextId }) {
 
 function AgentList({ m, s }) {
   const dnd = useDrag(m)
+  // After "All agents" (back from one agent's chats), keep the keyboard on the agent you came from.
+  useEffect(() => {
+    if (!s.focusSelected) return
+    try {
+      document.querySelector('.hgt-root .hgt-agent.is-selected')?.focus()
+    } catch {}
+    m.focusDone()
+  }, [s.focusSelected])
   const p = s.prefs
   const { pinned, rest } = C.arrangeAgents(s.agents, p)
   const opts = { query: s.query, show: p.show, sort: p.sort, status: s.live, prefs: p }
   const lists = { pinnedAgents: C.viewAgents(pinned, opts), allAgents: C.viewAgents(rest, opts) }
   const q = s.query.trim().toLowerCase()
-  const pinnedChats = m.pinnedChats().filter(c => s.agents.some(a => a.key === c.agentKey) && (!q || c.title.toLowerCase().includes(q)))
+  const pinnedChats = p.pinnedChatsInList ? m.pinnedChats().filter(c => s.agents.some(a => a.key === c.agentKey) && (!q || c.title.toLowerCase().includes(q))) : []
   const counts = { pinnedChats: pinnedChats.length, pinnedAgents: lists.pinnedAgents.length, allAgents: lists.allAgents.length }
   if (s.roster.status === 'loading' && !s.agents.length) return el('div', { className: 'hgt-muted hgt-pad' }, 'Loading agents…')
   if (s.roster.status === 'error' && !s.agents.length)
@@ -901,7 +984,7 @@ function AgentList({ m, s }) {
   const filterNote = !s.edit && (p.show !== 'all' || p.sort !== 'manual')
     ? el('div', { className: 'hgt-note-line' }, [p.show !== 'all' ? `Showing: ${SEG.show.find(x => x[0] === p.show)[1]}` : '', p.sort !== 'manual' ? `Sorted: ${SEG.sort.find(x => x[0] === p.sort)[1]}` : ''].filter(Boolean).join(' · '))
     : null
-  const sections = p.sectionOrder.map((id, si) => {
+  const sections = p.sectionOrder.filter(id => id !== 'pinnedChats' || p.pinnedChatsInList).map((id, si, order) => {
     if (!counts[id] && !(s.edit && id === 'pinnedAgents')) return null
     const head = els('div', {
       key: 'h',
@@ -909,14 +992,14 @@ function AgentList({ m, s }) {
       draggable: s.edit,
       onDragStart: dnd.start('section', id),
       onDragOver: dnd.over('section', id),
-      onDrop: dnd.drop('section', id, null, p.sectionOrder[si + 1] ?? null),
+      onDrop: dnd.drop('section', id, null, order[si + 1] ?? null),
       onDragEnd: dnd.end
     }, [
       s.edit ? el('span', { key: 'g', className: 'hgt-grip' }, jsx(Icon, { name: 'grip', size: 12 })) : null,
       id === 'pinnedChats'
         ? els('button', { key: 't', type: 'button', className: 'hgt-captoggle', 'aria-expanded': p.pinnedChatsOpen, onClick: () => m.setPref('pinnedChatsOpen', !p.pinnedChatsOpen) }, [el('span', { key: 'c', className: cx('hgt-caret', !p.pinnedChatsOpen && 'is-closed') }, jsx(Icon, { name: 'chevron', size: 11 })), `${SECTION_NAMES[id]} · ${counts[id]}`])
         : el('span', { key: 't', className: 'hgt-capt' }, `${SECTION_NAMES[id]} · ${counts[id]}`),
-      s.edit ? jsx(Arrows, { key: 'x', label: SECTION_NAMES[id], first: si === 0, last: si === p.sectionOrder.length - 1, onUp: () => m.stepSection(id, -1), onDown: () => m.stepSection(id, 1) }) : null
+      s.edit ? jsx(Arrows, { key: 'x', label: SECTION_NAMES[id], first: si === 0, last: si === order.length - 1, onUp: () => m.placeSection(id, order[si - 1]), onDown: () => m.placeSection(id, order[si + 2] ?? null) }) : null
     ])
     let body = null
     if (id === 'pinnedChats') {
@@ -932,7 +1015,7 @@ function AgentList({ m, s }) {
     return els('section', { key: id, className: 'hgt-section', 'aria-label': SECTION_NAMES[id], onDragOver: id !== 'pinnedChats' ? dnd.over('agentSection', id, id) : undefined, onDrop: id !== 'pinnedChats' ? dnd.drop('agentSection', id, id, null) : undefined }, [head, el(Fragment, { key: 'b' }, body)])
   })
   const nothing = !counts.pinnedChats && !counts.pinnedAgents && !counts.allAgents
-  return els('div', { className: 'hgt-scroll' }, [
+  return els('div', { className: 'hgt-scroll', onKeyDown: moveFocus }, [
     s.edit ? els('div', { key: 'e', className: 'hgt-editbar' }, [el('span', { key: 't' }, 'Drag rows and sections, or use the arrows. Right-click an agent to pin it.'), el('button', { key: 'd', type: 'button', onClick: () => m.setEdit(false) }, 'Done')]) : null,
     filterNote ? el(Fragment, { key: 'n' }, filterNote) : null,
     ...sections,
@@ -971,21 +1054,20 @@ function AgentColumn({ m, s, column }) {
   const onBot = agent.canonicalId && s.focused === agent.canonicalId
   const live = s.live[agent.key]
   return els('div', { className: 'hgt-scroll' }, [
-    column ? null : els('button', { key: 'back', type: 'button', className: 'hgt-back', onClick: () => m.back() }, [jsx(Icon, { key: 'i', name: 'back', size: 14 }), 'All agents']),
+    column ? null : els('button', { key: 'back', type: 'button', className: 'hgt-back', 'data-hgt-back': '', onClick: () => m.back() }, [jsx(Icon, { key: 'i', name: 'back', size: 14 }), 'All agents']),
     els('div', { key: 'cs', className: 'hgt-searchrow' }, [
       els('label', { key: 's', className: 'hgt-search' }, [jsx(Icon, { key: 'i', name: 'search', size: 14 }), el('input', { key: 'q', value: s.chatQuery, placeholder: `Search ${agent.name}’s chats`, 'aria-label': `Search ${agent.name}’s chats`, onChange: e => m.setChatQuery(e.target.value) })]),
       el('button', { key: 'r', type: 'button', className: 'hgt-icon', title: `Mark ${agent.name} read`, 'aria-label': `Mark ${agent.name} read`, onClick: () => m.markAgentRead(agent.key) }, jsx(Icon, { name: 'checks' }))
     ]),
-    els('div', { key: 'card', className: cx('hgt-card', onBot && 'is-on'), role: 'button', tabIndex: 0, onClick: () => m.openBot(agent.key), onKeyDown: e => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), m.openBot(agent.key)) }, [
+    els('div', { key: 'card', className: cx('hgt-card', onBot && 'is-on'), role: 'button', tabIndex: 0, title: agent.description || undefined, 'aria-label': `${agent.name} main chat`, 'aria-current': onBot ? 'true' : undefined, onClick: () => m.openBot(agent.key), onKeyDown: e => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), m.openBot(agent.key)) }, [
       els('div', { key: 'r', className: 'hgt-cardrow' }, [
-        jsx(Avatar, { key: 'a', agent, src: s.avatars[agent.key], size: 44 }),
+        jsx(Avatar, { key: 'a', agent, src: s.avatars[agent.key], size: 34 }),
         els('div', { key: 'm', className: 'hgt-meta' }, [
           el('div', { key: 'n', className: 'hgt-cardname' }, agent.name),
-          el('div', { key: 'x', className: 'hgt-sub' }, [live === 'needs' ? 'Needs you' : live === 'working' ? 'Working' : null, agent.model || null, agent.profile !== agent.name ? agent.profile : null].filter(Boolean).join(' · '))
+          el('div', { key: 'x', className: 'hgt-sub' }, [liveWord(live) || 'Idle', agent.model || null, agent.profile !== agent.name ? agent.profile : null].filter(Boolean).join(' · '))
         ])
       ]),
-      agent.description ? el('div', { key: 'd', className: 'hgt-carddesc' }, agent.description) : null,
-      els('div', { key: 'c', className: 'hgt-cta' }, [el('span', { key: 't' }, agent.canonicalId ? (onBot ? `● Talking to ${agent.name}` : `Talk to ${agent.name}`) : `Start a chat with ${agent.name}`), el('span', { key: 'a' }, '›')])
+      els('div', { key: 'c', className: 'hgt-cta' }, [el('span', { key: 't' }, agent.canonicalId ? (onBot ? '● Main chat' : 'Main chat') : `Start a chat with ${agent.name}`), el('span', { key: 'a' }, '›')])
     ]),
     els('div', { key: 'act', className: 'hgt-actions' }, [
       els('button', { key: 'n', type: 'button', className: 'hgt-btn', onClick: () => m.newChat(agent.key) }, [jsx(Icon, { key: 'i', name: 'plus', size: 13 }), 'New chat']),
@@ -1015,11 +1097,44 @@ function ChatsPane({ m }) {
   ])
 }
 
+// ── rail button page: show the agents, then go back to where you were ────────
+
+function DeckRoute({ m }) {
+  useEffect(() => {
+    m.showAgents()
+    try {
+      SDK.host.navigate(m.lastPath())
+    } catch {}
+  }, [])
+  return el('div', { className: 'hgt-muted hgt-pad' }, 'Showing your agents…')
+}
+
 // ── root ─────────────────────────────────────────────────────────────────────
 
 function Root({ m }) {
   const s0 = useSyncExternalStore(m.subscribe, m.getSnapshot, m.getSnapshot)
   const [ref, width] = useWidth()
+  const box = useRef(null)
+  const attach = useCallback(node => {
+    box.current = node
+    ref(node)
+  }, [])
+  useEffect(() => {
+    const report = () => {
+      const node = box.current
+      if (!node) return
+      const r = node.getBoundingClientRect()
+      if (r.width > 0) m.setLayout({ viewport: window.innerWidth, left: r.left, agentsWidth: r.width })
+    }
+    report()
+    // The app's rail can widen or narrow without resizing the window or this list.
+    const t = setInterval(report, 1500)
+    window.addEventListener('resize', report)
+    return () => {
+      clearInterval(t)
+      window.removeEventListener('resize', report)
+    }
+  }, [width])
   // Chats show in the separate Chats pane when it is open; otherwise beside the list when wide enough.
   const external = s0.chatsPane > 0
   const wide = external || (s0.prefs.twoColumn && width >= TWO_COLUMN_MIN)
@@ -1036,7 +1151,7 @@ function Root({ m }) {
   } else {
     body = jsx(AgentList, { m, s })
   }
-  return els('div', { ref, className: cx('hgt-root', densityClass, s.edit && 'is-editing'), 'data-hgt-width': width }, [
+  return els('div', { ref: attach, className: cx('hgt-root', densityClass, s.edit && 'is-editing'), 'data-hgt-width': width, 'data-hgt-layout': wide ? 'columns' : 'one' }, [
     el('style', { key: 'css' }, CSS),
     s.prefs.tuckTabs ? el('style', { key: 'tuck' }, TUCK_CSS) : null,
     jsx(Header, { key: 'h', m, s }),
@@ -1097,6 +1212,62 @@ function useTitlebarClearance(ref, active) {
   }, [active])
   return pad
 }
+
+/* The redesigned interface: the same parts, drawn with the redesign's own tokens (agent cards,
+ * action buttons, mono captions, chat rows), so Agent Deck reads as part of that shell. */
+const P = 'html[data-shell=portal] .hgt-root'
+const PORTAL_CSS = `
+${P}{font-family:var(--portal-font-body,inherit);color:var(--portal-text-primary,var(--ui-text-primary))}
+${P} .hgt-top{padding:12px var(--portal-sidebar-gutter,10px) 8px;gap:6px}
+${P} .hgt-goto{height:36px;padding:0 var(--portal-sidebar-action-pad,10px);border:0;border-radius:var(--portal-radius-control,8px);background:var(--portal-sidebar-action);font-weight:var(--portal-sidebar-action-weight,600);font-size:var(--portal-type-ui-size,13px)}
+${P} .hgt-goto:hover,${P} .hgt-goto[aria-expanded=true]{background:var(--portal-sidebar-press)}
+${P} .hgt-icon{width:32px;height:32px;border-radius:var(--portal-radius-control,8px);color:var(--portal-text-secondary)}
+${P} .hgt-icon:hover,${P} .hgt-icon.is-open{background:var(--portal-sidebar-press);color:var(--portal-text-primary)}
+${P} .hgt-searchrow{padding:0 var(--portal-sidebar-gutter,10px) 8px}
+${P} .hgt-search{height:36px;border:0;border-radius:var(--portal-radius-control,8px);box-shadow:inset 0 0 0 1px var(--portal-sidebar-action-rim);color:var(--portal-text-quaternary);font-size:var(--portal-type-ui-size,13px)}
+${P} .hgt-search:focus-within{box-shadow:inset 0 0 0 1px var(--portal-text-brand)}
+${P} .hgt-scroll{padding:0 var(--portal-sidebar-gutter,8px) 40px}
+${P} .hgt-sechead{padding:16px 4px 6px;text-transform:none;letter-spacing:0;font:var(--portal-sidebar-label-size,11px)/var(--portal-sidebar-label-line,1.2) var(--portal-sidebar-label-font,var(--portal-font-signal));color:var(--portal-text-quaternary)}
+${P} .hgt-captoggle{text-transform:none;letter-spacing:0}
+${P} .hgt-agentwrap{margin-bottom:6px}
+${P} .hgt-agent{gap:var(--portal-sidebar-agent-gap,10px);padding:var(--portal-sidebar-agent-pad-block,10px) var(--portal-sidebar-agent-pad-end,10px) var(--portal-sidebar-agent-pad-block,10px) var(--portal-sidebar-agent-pad-start,10px);border-radius:var(--portal-sidebar-agent-radius,10px);background:var(--portal-sidebar-agent-fill);box-shadow:var(--portal-sidebar-agent-shadow,none),inset 0 0 0 1px var(--portal-sidebar-agent-rule,transparent)}
+${P}.hgt-d-compact .hgt-agent{padding-block:6px}
+${P} .hgt-agent:hover{background:var(--portal-sidebar-agent-fill);filter:brightness(1.12)}
+${P} .hgt-agent.is-selected{background:var(--portal-sidebar-agent-fill-open);box-shadow:var(--portal-sidebar-agent-shadow,none),inset 0 0 0 1px var(--portal-sidebar-agent-rule-open,transparent);filter:none}
+${P} .hgt-name{font-size:var(--portal-type-ui-size,13px);font-weight:600}
+${P} .hgt-sub,${P} .hgt-age{font:var(--portal-sidebar-caption,11px)/1.3 var(--portal-font-signal,inherit);color:var(--portal-sidebar-agent-subtitle,var(--portal-text-quaternary))}
+${P} .hgt-agent.is-selected .hgt-sub,${P} .hgt-agent.is-selected .hgt-age,${P} .hgt-agent.is-selected .hgt-right{color:var(--portal-sidebar-agent-subtitle-open,inherit)}
+${P} .hgt-new{background:var(--portal-text-brand,var(--ui-accent))}
+${P} .hgt-agent.is-selected .hgt-new{background:currentColor}
+${P} .hgt-needs{font:600 10px/14px var(--portal-font-signal,inherit);background:color-mix(in srgb,var(--portal-status-error-ink,#f0949e) 22%,transparent);color:var(--portal-status-error-ink,#f0949e)}
+${P} .hgt-root .hgt-agent.hgt-pchat,${P} .hgt-agent.hgt-pchat{background:none;box-shadow:none;padding:6px 8px}
+${P} .hgt-agent.hgt-pchat:hover{background:var(--portal-sidebar-hover)}
+${P} .hgt-agent.hgt-pchat.is-selected{background:var(--portal-sidebar-row-selected)}
+${P} .hgt-card{margin:4px 0 10px;padding:12px;border:0;border-radius:var(--portal-sidebar-machine-radius,12px);background:var(--portal-sidebar-card);box-shadow:inset 0 0 0 1px var(--portal-stroke-hairline,transparent)}
+${P} .hgt-card:hover{box-shadow:inset 0 0 0 1px var(--portal-sidebar-agent-rule-open,var(--portal-text-brand))}
+${P} .hgt-card.is-on{background:var(--portal-sidebar-card)}
+${P} .hgt-cardname{font:300 22px/1.1 var(--portal-font-display,inherit);letter-spacing:-.5px}
+${P} .hgt-card .hgt-sub{margin-top:4px;text-transform:uppercase;letter-spacing:.06em;color:var(--portal-text-quaternary)}
+${P} .hgt-cta{height:38px;margin-top:12px;padding:0 12px;border-radius:var(--portal-radius-control,8px);background:var(--portal-sidebar-agent-fill);box-shadow:inset 0 0 0 1px var(--portal-sidebar-agent-rule,transparent);color:inherit;font-size:var(--portal-type-ui-size,13px)}
+${P} .hgt-card.is-on .hgt-cta{background:var(--portal-sidebar-agent-fill-open);box-shadow:inset 0 0 0 1px var(--portal-sidebar-agent-rule-open,transparent);color:inherit}
+${P} .hgt-actions{margin:0 0 6px}
+${P} .hgt-btn{height:38px;border:0;border-radius:var(--portal-radius-control,8px);background:var(--portal-sidebar-action);font-weight:var(--portal-sidebar-action-weight,600);font-size:var(--portal-type-ui-size,13px)}
+${P} .hgt-btn:hover{background:var(--portal-sidebar-press)}
+${P} .hgt-chat{min-height:var(--portal-sidebar-chat-row,40px);border-radius:var(--portal-sidebar-chat-radius,8px);padding:4px 8px}
+${P} .hgt-chat:hover{background:none;box-shadow:inset 0 0 0 var(--portal-sidebar-row-hover-rule-width,1px) var(--portal-sidebar-row-hover-rule,var(--portal-stroke-hairline))}
+${P} .hgt-chat.is-selected{background:var(--portal-sidebar-row-selected)}
+${P} .hgt-chat .hgt-name{font-weight:var(--portal-sidebar-row-weight,500);color:var(--portal-sidebar-chat-ink,inherit)}
+${P} .hgt-chat.is-selected .hgt-name{font-weight:600;color:var(--portal-sidebar-row-selected-ink,inherit)}
+${P} .hgt-back{color:var(--portal-text-secondary);margin:4px 0 8px;padding:6px 8px;border-radius:var(--portal-radius-control,8px)}
+${P} .hgt-back:hover{background:var(--portal-sidebar-hover);color:var(--portal-text-primary)}
+${P} .hgt-pop{border-radius:var(--portal-radius-surface,12px);border:0;background:var(--portal-surface-elevated,var(--ui-bg-elevated));box-shadow:0 18px 48px rgb(0 0 0 / .35),inset 0 0 0 1px var(--portal-stroke-hairline,transparent)}
+${P} .hgt-menuitem{border-radius:var(--portal-radius-control,8px)}
+${P} .hgt-menuitem:hover,${P} .hgt-row:hover,${P} .hgt-note:hover{background:var(--portal-sidebar-hover)}
+${P} .hgt-cap{text-transform:none;letter-spacing:0;font-family:var(--portal-sidebar-label-font,var(--portal-font-signal))}
+${P} .hgt-seg button.is-on,${P} .hgt-switch.is-on,${P} .hgt-count{background:var(--portal-surface-brand,var(--ui-accent));color:var(--portal-text-on-brand,#fff)}
+${P} .hgt-col-list{border-right:0;box-shadow:inset -1px 0 0 var(--portal-stroke-divider,transparent)}
+${P} button:focus-visible,${P} [role=button]:focus-visible{outline:2px solid var(--portal-focus-ring-color,var(--portal-text-brand));outline-offset:1px}
+`
 
 const CSS = `
 .hgt-root{display:flex;flex-direction:column;height:100%;min-height:0;font-size:13px;color:var(--ui-text-primary);position:relative}
@@ -1235,13 +1406,14 @@ const CSS = `
 .hgt-chatdot{display:grid;place-items:center;width:10px;flex:none}
 .hgt-muted{color:var(--ui-text-tertiary)}
 .hgt-pad{padding:10px 12px}
-`
+.hgt-orb{display:inline-grid;place-items:center;border-radius:50%;overflow:hidden}
+${PORTAL_CSS}`
 
 export default {
   id: PLUGIN_ID,
   name: 'Agent Deck',
   description: 'Agent Deck, by Atlas Omnia: an agent-first sidebar with your agents, each agent’s bot chat and chats, pinned chats, and Go-To and Apps menus.',
-  version: '0.2.0',
+  version: '0.3.0',
   defaultEnabled: true,
   register(ctx) {
     try {
@@ -1259,7 +1431,9 @@ export default {
     // Third column: the selected agent's bot card and chats, docked right of the agent list.
     let chatsDispose = null
     const syncChatsPane = () => {
-      const want = model.getSnapshot().prefs.twoColumn
+      const st = model.getSnapshot()
+      // Own column only when there is room for it, and not beside the app's own Chats list.
+      const want = st.prefs.twoColumn && st.chatsFit && !st.coreListOnScreen
       if (want && !chatsDispose) {
         chatsDispose = ctx.register({
           id: 'chats',
@@ -1280,6 +1454,13 @@ export default {
       offChats()
       chatsDispose?.()
     })
+    // A permanent way back to the agents from anywhere (Go-To > All chats included): an "Agent Deck"
+    // button on the redesign's rail (a nav row in classic's Chats list). Its page only brings the
+    // agent list back and returns to where you were.
+    try {
+      ctx.register({ id: 'deck', area: SDK.ROUTES_AREA ?? 'routes', title: 'Agent Deck', data: { path: DECK_PATH }, render: () => jsx(DeckRoute, { m: model }) })
+      ctx.register({ id: 'nav', area: SDK.SIDEBAR_NAV_AREA ?? 'sidebar.nav', data: { path: DECK_PATH, label: 'Agent Deck', codicon: 'organization' } })
+    } catch {}
     const palette = SDK.PALETTE_AREA
     if (palette) {
       ctx.register({ id: 'show-agents', area: palette, data: { id: 'hermes-goto.show-agents', label: 'Agent Deck: Show agent sidebar', keywords: ['agents', 'sidebar', 'go-to'], run: () => model.showAgents() } })

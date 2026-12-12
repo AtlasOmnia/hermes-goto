@@ -38,6 +38,8 @@ export function defaultPrefs(now = 0) {
     show: 'all',
     sort: 'manual',
     pinnedChatsOpen: true,
+    // Concept C: the agent column lists agents only; each agent's pins sit above its own chats.
+    pinnedChatsInList: false,
     apps: [],
     tuckNav: true,
     tuckTabs: true,
@@ -87,11 +89,23 @@ export function normalizePrefs(raw, now = 0) {
     show: pick(raw.show, SHOWS, base.show),
     sort: pick(raw.sort, SORTS, base.sort),
     pinnedChatsOpen: raw.pinnedChatsOpen !== false,
+    pinnedChatsInList: raw.pinnedChatsInList === true,
     apps: normalizeApps(raw.apps),
     tuckNav: raw.tuckNav !== false,
     tuckTabs: raw.tuckTabs !== false,
     seen
   }
+}
+
+// ── layout ───────────────────────────────────────────────────────────────────
+
+/** Whether the selected agent's chats get their own column: only while the conversation keeps at
+ *  least `minConversation` px beside the app's rail (`left`), the agent list and that column.
+ *  Measured from the window, not from the columns, so adding or removing the column never flips it.
+ *  Missing measurements (the list is hidden) keep the current answer. */
+export function chatsColumnFits({ viewport, left, agentsWidth, chatsWidth = 300, minConversation = 560 }, current = true) {
+  if (![viewport, left, agentsWidth].every(Number.isFinite) || viewport <= 0 || agentsWidth <= 0) return current
+  return viewport - Math.max(0, left) - agentsWidth - chatsWidth >= minConversation
 }
 
 // ── roster ───────────────────────────────────────────────────────────────────
